@@ -32,11 +32,15 @@ games. Everything else works.
    Windows asks, and set the PC to never sleep. To start it with Windows, put a shortcut to the file
    into the folder that `shell:startup` opens.
 3. **Counter screen.** Open the printed address in a browser, or run the app and choose Counter.
-4. **Seats.** Copy the whole `windows` folder to the PC and run `PC Bang.exe`. It is not signed, so
-   Windows may ask: choose *More info*, then *Run anyway*. Choose Seat, enter the address that the
-   server printed next to *Seats*, and make up a maintenance PIN. At the counter, click a seat and
-   choose *Pair PC*. Type the code at the seat. One code works for every PC for 15 minutes. A Windows
-   10 PC without Edge also needs Microsoft's WebView2 runtime.
+4. **Seats.** Put the app on the PC. Either run the installer, which GitHub keeps under *Actions* in the
+   newest *Windows app* run (sign in to download it), or copy the whole `windows` folder if you built
+   it yourself and run `PC Bang.exe`. It is not signed, so Windows may ask: choose *More info*, then
+   *Run anyway*. The installer also adds Microsoft's WebView2 runtime where it is missing, as on a
+   Windows 10 PC without Edge. The folder does not.
+
+   Choose Seat, enter the address that the server printed next to *Seats*, and make up a maintenance
+   PIN. At the counter, click a seat and choose *Pair PC*. Type the code at the seat. One code works
+   for every PC for 15 minutes.
 5. **Games.** `games.json` next to the app says which file each game id starts. To change it, copy it
    to `C:\ProgramData\PC Bang\games.json` and edit the copy, which updates leave alone. A game that is
    not in the list, or whose file is missing, shows as not installed. A new game also needs an entry
@@ -44,6 +48,8 @@ games. Everything else works.
 
 ## Good to know
 
+- **Not tried on a real PC yet.** The tests pass on a Windows machine at GitHub, but nobody has checked
+  the lock, the blocked keys, or starting and closing games. Try one PC first.
 - **Backup.** Everything is in `server/pcbang.db`. Stop the server before you copy it.
 - **Forgotten counter password.** Run `start-server.bat password` on the counter PC, then restart the server.
 - **After each customer.** The app closes the games it started. Programs that run as administrator, or

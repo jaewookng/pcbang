@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import mimetypes
 import re
 import secrets
 import socket
@@ -32,6 +33,7 @@ COOKIE_LIFE = 400 * 86400  # the longest that browsers accept
 GRACE = 5
 BEAT = 10
 CLOCK_JUMP = 30
+FILE_TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2"}
 CSP = (
     "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
     "connect-src 'self' ws: ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
@@ -614,6 +616,9 @@ def create_app(club: Club, demo: bool = False) -> FastAPI:
             return HTMLResponse("<p>The screens are not built yet. Run <code>npm install</code> and <code>npm run build</code> in the project folder.</p>", 503)
         return FileResponse(index)
 
+    # Python asks the Windows registry, where some programs list .js as plain text. Browsers will not run that.
+    for ending, kind in FILE_TYPES.items():
+        mimetypes.add_type(kind, ending)
     app.mount("/assets", StaticFiles(directory=WEB / "assets", check_dir=False))
     return app
 

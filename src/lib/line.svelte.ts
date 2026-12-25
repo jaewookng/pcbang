@@ -42,6 +42,7 @@ export class Line {
       this.#listen()
       const { type, now, data } = JSON.parse(event.data)
       offset = now - stopwatch()
+      clock.now = Math.floor(now) // at once, or a clock that has just started shows a second too many
       this.status = 'open'
       this.#tries = 0
       this.hear(type, data)

@@ -4,6 +4,7 @@
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 
@@ -18,6 +19,7 @@ const server = spawn(python, ['-m', 'pcbang', '--data', ':memory:', '--port', St
 let log = ''
 server.stdout.on('data', (d) => (log += d))
 server.stderr.on('data', (d) => (log += d))
+server.on('error', (e) => (log += e))
 
 async function until(what, test) {
   for (let i = 0; i < 150; i++) {
@@ -27,10 +29,8 @@ async function until(what, test) {
   }
   throw new Error(`timed out: ${what}\n${log}`)
 }
-const password = (await until('password', () => log.match(/password is\s+(\S+)/)))[1]
-await until('server', () => fetch(`http://127.0.0.1:${port}/api/ping`).then((r) => r.ok, () => false))
 
-const browser = await chromium.launch({ channel: windows ? 'msedge' : 'chrome', args: ['--host-resolver-rules=MAP counter.test 127.0.0.1'] })
+let browser
 const problems = []
 
 /** Every screen gets a browser profile of its own, as if it were another PC. */
@@ -45,8 +45,14 @@ async function open(path, width, height) {
 }
 const step = (name) => console.log(`  ${name}`)
 
-let failed = false
+/** GitHub shows this form on the page of the run. */
+const annotation = (text) => '::error::' + stripVTControlCharacters(text).replaceAll('%', '%25').replaceAll('\r', '').replaceAll('\n', '%0A')
+
 try {
+  const password = (await until('password', () => log.match(/password is\s+(\S+)/)))[1]
+  await until('server', () => fetch(`http://127.0.0.1:${port}/api/ping`).then((r) => r.ok, () => false))
+  browser = await chromium.launch({ channel: windows ? 'msedge' : 'chrome', args: ['--host-resolver-rules=MAP counter.test 127.0.0.1'] })
+
   const counter = await open('/counter', 1600, 900)
   const tile = (n) => counter.locator(`.tile[aria-label="Seat ${n}"]`)
   const slip = counter.locator('aside').first()
@@ -87,6 +93,7 @@ try {
   await three.getByText('Staff are on the way').waitFor()
   await rail.getByText('3 h of play').waitFor()
   await rail.getByText('Mina').waitFor()
+  await new Promise((r) => setTimeout(r, 990 - (Date.now() % 1000))) // as a second turns, a clock that lags shows 3:00:01
   await rail.getByRole('button', { name: 'Cash' }).click()
   await three.locator('.signs .board').first().waitFor()
   assert.match(await three.locator('.time .digits').getAttribute('aria-label'), /^(3:00:00|2:59:\d\d)$/)
@@ -231,13 +238,13 @@ try {
   await counter.getByText('No connection to the counter').waitFor()
   step('server stopped: both screens say so')
 } catch (e) {
-  failed = true
-  console.error(e)
+  problems.unshift(e.stack)
   const shots = join(import.meta.dirname, 'failed')
   mkdirSync(shots, { recursive: true })
-  for (const [i, page] of browser.contexts().flatMap((c) => c.pages()).entries()) await page.screenshot({ path: join(shots, `${i}.png`) })
+  const pages = browser?.contexts().flatMap((c) => c.pages()) ?? []
+  for (const [i, page] of pages.entries()) await page.screenshot({ path: join(shots, `${i}.png`) }).catch(() => {})
 }
 server.kill()
-await browser.close()
-if (problems.length) console.error(problems.join('\n'))
-process.exit(failed || problems.length ? 1 : 0)
+await browser?.close()
+for (const p of problems) console.log(process.env.GITHUB_ACTIONS ? annotation(p) : p)
+process.exit(problems.length ? 1 : 0)

@@ -1,3 +1,5 @@
+import mimetypes
+import re
 import time
 from dataclasses import replace
 from ipaddress import IPv4Address
@@ -198,6 +200,13 @@ def test_pages_are_locked_down(app):
     response = TestClient(app).get("/api/ping")
     assert response.json()["app"] == "pcbang"
     assert "default-src 'self'" in response.headers["content-security-policy"]
+
+
+def test_screens_load_where_windows_calls_scripts_plain_text(club):
+    mimetypes.add_type("text/plain", ".js")  # what some programs leave in the registry
+    client = TestClient(create_app(club))
+    script = re.search(r'src="(/assets/[^"]+\.js)"', client.get("/counter").text)[1]
+    assert client.get(script).headers["content-type"].startswith("text/javascript")
 
 
 def test_demo_evening_is_plausible(club, clock):

@@ -1,5 +1,4 @@
-# Tests everything on Windows and builds the installer. For this to run, the folder that holds the
-# README has to be the root of its own GitHub repository.
+# Tests everything on Windows and builds the installer.
 name: Windows app
 
 on:
