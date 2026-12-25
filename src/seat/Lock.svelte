@@ -8,8 +8,8 @@
   import Desk from './Desk.svelte'
   import StaffDoor from './StaffDoor.svelte'
 
-  type Props = { venue: Venue; view: SeatView; act: (path: string, body?: unknown) => Promise<boolean> }
-  let { venue, view, act }: Props = $props()
+  type Props = { venue: Venue; view: SeatView; counter: string | undefined; act: (path: string, body?: unknown) => Promise<boolean> }
+  let { venue, view, counter, act }: Props = $props()
 
   let ready = $state(false)
   void lettering.then(() => (ready = true))
@@ -41,6 +41,7 @@
   <footer>
     <ul class="notices" aria-label={t('notices')}>
       {#each venue.notices as notice (notice)}<li>{pick(notice)}</li>{/each}
+      {#if counter}<li>{t('counter_opens_at', { address: counter })}</li>{/if}
     </ul>
     <dl class="prices" aria-label={t('prices')}>
       {#each venue.packages as p (p.minutes)}

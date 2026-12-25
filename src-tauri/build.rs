@@ -4,8 +4,8 @@ fn main() {
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
             "alive",
-            "read_setup",
-            "save_setup",
+            "is_set_up",
+            "set_up",
             "connect",
             "leave_kiosk",
             "shell_info",

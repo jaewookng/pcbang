@@ -8,17 +8,21 @@ let audio = open()
 let spoken = false
 
 function open() {
+  if (!('AudioContext' in window)) {
+    sound.ready = true // not every browser has a bell, and then there is nothing to switch on
+    return
+  }
   const made = new AudioContext()
-  made.onstatechange = () => (sound.ready = audio.state === 'running')
+  made.onstatechange = () => (sound.ready = audio?.state === 'running')
   return made
 }
 
 function resume() {
-  if (audio.state !== 'running') void audio.resume().catch(() => {})
+  if (audio && audio.state !== 'running') void audio.resume().catch(() => {})
 }
 
 function touched() {
-  if (audio.state === 'interrupted') {
+  if (audio?.state === 'interrupted') {
     void audio.close().catch(() => {}) // an iPad may never let go of this one
     audio = open()
   }
@@ -32,6 +36,7 @@ document.addEventListener('visibilitychange', () => document.hidden || resume())
 
 /** Two soft notes, like the bell at a shop counter. */
 export function chime() {
+  if (!audio) return
   resume()
   for (const [i, pitch] of [784, 587].entries()) {
     const at = audio.currentTime + i * 0.18

@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/remote-schema.json",
+  "identifier": "server",
+  "description": "What the pages of the Python server on this PC may ask of it. Nothing here takes a path or a command line.",
+  "local": false,
+  "remote": { "urls": ["http://127.0.0.1:8787/"] },
+  "windows": ["main"],
+  "permissions": ["allow-alive", "allow-shell-info", "allow-set-mode", "allow-drag", "allow-launch", "allow-close-games", "allow-power", "allow-leave-kiosk"]
+}

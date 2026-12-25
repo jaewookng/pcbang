@@ -1,6 +1,7 @@
 """What Windows itself says about the screen: which program is in front and where its window is, also
 after keys were pressed, the mouse was clicked or the Start menu was opened without a key. For
-windows.mjs: `look`, `press win+r tab`, `click 100 200`, `drag 100 200 50 80`, `swipe`, `menu`."""
+windows.mjs: `look`, `press win+r tab`, `click 100 200`, `drag 100 200 50 80`, `swipe`, `menu`, `close`
+the app's window, and `programs`, which lists what runs from the folder of the app."""
 
 import ctypes as c
 import json
@@ -17,19 +18,30 @@ KEYS = {"win": 0x5B, "alt": 0x12, "ctrl": 0x11, "shift": 0x10, "tab": 0x09, "esc
 EXSTYLE, TOPMOST, KEYUP = -20, 0x8, 0x2
 
 
+def path_of(process):
+    path, size = c.create_unicode_buffer(500), w.DWORD(500)
+    handle = kernel.OpenProcess(0x1000, False, process)
+    if handle:
+        kernel.QueryFullProcessImageNameW(w.HANDLE(handle), 0, path, c.byref(size))
+        kernel.CloseHandle(w.HANDLE(handle))
+    return path.value
+
+
+def programs():
+    ids, used = (w.DWORD * 8192)(), w.DWORD()
+    kernel.K32EnumProcesses(ids, c.sizeof(ids), c.byref(used))
+    paths = {i: path_of(i) for i in ids[: used.value // 4]}
+    return [{"id": i, "path": p} for i, p in paths.items() if "\\PC Bang\\" in p]
+
+
 def about(window):
     process, title, kind, rect = w.DWORD(), c.create_unicode_buffer(200), c.create_unicode_buffer(200), w.RECT()
-    path, size = c.create_unicode_buffer(500), w.DWORD(500)
     user.GetWindowThreadProcessId(w.HWND(window), c.byref(process))
     user.GetWindowTextW(w.HWND(window), title, 200)
     user.GetClassNameW(w.HWND(window), kind, 200)
     user.GetWindowRect(w.HWND(window), c.byref(rect))
-    handle = kernel.OpenProcess(0x1000, False, process.value)
-    if handle:
-        kernel.QueryFullProcessImageNameW(w.HANDLE(handle), 0, path, c.byref(size))
-        kernel.CloseHandle(w.HANDLE(handle))
     return {
-        "program": path.value.rsplit("\\", 1)[-1].lower(),
+        "program": path_of(process.value).rsplit("\\", 1)[-1].lower(),
         "title": title.value,
         "kind": kind.value,
         "at": [rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top],
@@ -111,6 +123,9 @@ elif command == "swipe":
 elif command == "menu":
     user.FindWindowW.restype = w.HWND
     user.PostMessageW(w.HWND(user.FindWindowW("Shell_TrayWnd", None)), 0x112, 0xF130, 0)  # what the Start button does
-if command != "look":
+elif command == "close":
+    user.FindWindowW.restype = w.HWND
+    user.PostMessageW(w.HWND(user.FindWindowW("Tauri Window", "PC Bang")), 0x112, 0xF060, 0)  # what the X in its corner does
+if command not in ("look", "programs"):
     time.sleep(0.8)
-print(json.dumps(look()))
+print(json.dumps(programs() if command == "programs" else look()))

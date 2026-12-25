@@ -20,10 +20,12 @@
     act: (path: string, body?: unknown) => Promise<boolean>
     launch: (game: string) => void
     show: (text: string) => void
-    /** There once a game was started: shrinks this screen to the strip on top of the game. */
-    back: (() => void) | undefined
+    /** A game was started from here. */
+    playing: boolean
+    /** Shrinks this screen to the strip, on top of the game or of whatever else is open. */
+    dock: () => void
   }
-  let { venue, view, session, soldOut, games, act, launch, show, back }: Props = $props()
+  let { venue, view, session, soldOut, games, act, launch, show, playing, dock }: Props = $props()
 
   type Page = 'games' | 'food' | 'time' | 'talk' | 'end'
   let page = $state<Page>('games')
@@ -73,7 +75,7 @@
     </section>
 
     <nav>
-      {#if back}<button class="to" onclick={back}><Minimize2 size={18} />{t('back_to_game')}</button>{/if}
+      <button class="to" onclick={dock}><Minimize2 size={18} />{t(playing ? 'back_to_game' : 'use_desktop')}</button>
       {@render to('games', Gamepad2, t('games'))}
       {@render to('food', Utensils, t('order_food'), cooking ? t('state_preparing') : '')}
       {#if prepaid}{@render to('time', ClockPlus, t('add_time'))}{/if}

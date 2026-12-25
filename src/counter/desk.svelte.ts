@@ -29,12 +29,18 @@ class Desk {
       this.venue = data
       useCurrency(data.currency)
       useVenueLanguage(data.language)
-    } else if (type === 'floor') this.floor = data
+    } else if (type === 'floor') {
+      const first = !this.floor
+      this.floor = data
+      if (first && !this.selected) this.selected = this.only?.id
+    }
     else if (type === 'sold_out') this.soldOut = data
     else if (type === 'alert') this.#announce(data)
   })
 
   seat = $derived(this.floor?.seats.find((s) => s.id === this.selected))
+  /** The one real seat, if the others are only for show. */
+  only = $derived(this.floor?.seats.some((s) => s.for_show) ? this.floor.seats.find((s) => !s.for_show) : undefined)
 
   /** Everything that waits for staff in one line, oldest first. */
   tasks = $derived.by((): Task[] => {

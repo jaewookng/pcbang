@@ -1,4 +1,4 @@
-# Everything about the venue lives here. Restart the server after editing.
+# Everything about the venue lives here. Start PC Bang again after editing.
 # Any name can be plain text ("Ramen") or one text per language ({ en = "Ramen", ko = "라면" }).
 
 name = "PC Bang"
@@ -7,8 +7,9 @@ currency = "KRW"           # prices below are whole units: 1500 is ₩1,500. For
 port = 8787
 day_starts_at = "06:00"    # when a new sales day begins
 
-# Seat PCs are paired once with a code. If yours forget everything at restart (diskless), let the
-# server know them by address instead: seat 1 has this address, seat 2 the next one, and so on.
+# Only for a floor of real seats. They are paired once with a code. If yours forget everything at
+# restart (diskless), let the server know them by address instead: seat 1 has this address, seat 2
+# the next one, and so on.
 # first_seat_ip = "192.168.0.101"
 
 [session]
@@ -34,7 +35,8 @@ minutes = 600
 price = 11000
 
 # The floor as you see it from the counter. Numbers are seats, a dot is empty floor and a word
-# is a fixture (counter, kitchen, door, wc, smoking). Repeat a word to make it wider.
+# is a fixture (counter, kitchen, door, wc, smoking). Repeat a word to make it wider. Keep seat 12:
+# that is the PC with the app.
 [floor]
 plan = """
  1  2  3  4  5  6  .  7  8  9 10 11 12
@@ -68,7 +70,7 @@ ko = "흡연은 흡연 부스에서만 가능합니다"
 en = "Sign out of your game accounts before you leave"
 ko = "자리를 떠나기 전에 게임 계정을 로그아웃해 주세요"
 
-# Games on the launcher wall. The file path for each id is in games.json on the seat PC.
+# Games on the launcher wall. Which file each id starts is in games.json.
 # sign = [background, lettering], shape = "plain", "wide" or "tall"
 [[games]]
 id = "lol"

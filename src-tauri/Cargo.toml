@@ -1,10 +1,10 @@
 [package]
 name = "pcbang"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
-description = "Seat and counter shell for the PC bang server"
+description = "PC bang for one PC: runs the server, locks the screen, starts games"
 publish = false
 
 [build-dependencies]
@@ -22,9 +22,6 @@ tauri-plugin-single-instance = "2"
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
     "Win32_Graphics_Gdi",
-    "Win32_NetworkManagement_IpHelper",
-    "Win32_NetworkManagement_Ndis",
-    "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_System_Com",
     "Win32_System_JobObjects",

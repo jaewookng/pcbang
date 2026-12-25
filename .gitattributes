@@ -1,0 +1,2 @@
+# Windows checkouts would otherwise change the line ends, and a shell script does not run like that.
+*.sh text eol=lf

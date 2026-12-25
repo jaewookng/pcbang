@@ -1,9 +1,11 @@
-# Tests everything on Windows and builds the installer.
+# Tests everything, builds the installer and uses it on a fresh Windows machine. A version tag such as
+# v0.2.0 then publishes it, so that it can be downloaded without a GitHub account.
 name: Windows app
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -11,9 +13,9 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  test:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -31,6 +33,22 @@ jobs:
         run: |
           npx playwright-core install webkit
           npm run story
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: npm ci
+      - run: npm run build
+      - name: Pack the server
+        shell: bash
+        run: src-tauri/bundle-server.sh
       - name: Test the app
         working-directory: src-tauri
         run: cargo test --release
@@ -42,11 +60,10 @@ jobs:
           path: src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
 
-  # On a machine that has not seen the project before, like the PC of a new seat.
   use:
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -58,6 +75,26 @@ jobs:
           name: PC Bang installer
           path: installer
       - run: npm ci
-      - name: Install the app and use it like a customer
+      - name: Install the app and use it
         shell: bash
         run: node e2e/windows.mjs installer/*.exe
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, use]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: PC Bang installer
+          path: installer
+      - name: Publish the installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv installer/*.exe PC-Bang-setup.exe
+          gh release create "$GITHUB_REF_NAME" PC-Bang-setup.exe --repo "$GITHUB_REPOSITORY" --title "PC Bang ${GITHUB_REF_NAME#v}" \
+            --notes "For Windows 10 and 11. Download and run **PC-Bang-setup.exe**. How to set it up is in the [README](https://github.com/$GITHUB_REPOSITORY#readme)."

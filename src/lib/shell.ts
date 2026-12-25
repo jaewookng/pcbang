@@ -5,8 +5,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 export const inShell = isTauri()
 
 export type Mode = 'locked' | 'home' | 'dock'
-export type ShellInfo = { version: string; hostname: string; mac: string; games: string[] }
-export type Setup = { role: 'seat' | 'counter'; server: string; autostart: boolean }
+export type ShellInfo = { version: string; games: string[] }
 
 const ask = async <T>(command: string, args?: Record<string, unknown>): Promise<T | undefined> =>
   inShell ? invoke<T>(command, args) : undefined
@@ -21,9 +20,9 @@ export const shell = {
   launch: (game: string) => ask<void>('launch', { game }),
   closeGames: () => ask<void>('close_games'),
   power: (action: 'restart' | 'shutdown') => ask<void>('power', { action }),
-  leaveKiosk: (pin?: string) => ask<void>('leave_kiosk', { pin }),
+  leaveKiosk: (password?: string) => ask<void>('leave_kiosk', { password }),
   // Only the setup page inside the app may call these.
-  setup: () => ask<Setup | null>('read_setup'),
-  saveSetup: (setup: Setup & { pin: string }) => ask<void>('save_setup', { setup }),
+  isSetUp: () => ask<boolean>('is_set_up'),
+  setUp: (password: string, autostart: boolean) => ask<void>('set_up', { password, autostart }),
   connect: () => ask<boolean>('connect'),
 }

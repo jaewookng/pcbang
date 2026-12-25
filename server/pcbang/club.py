@@ -13,6 +13,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 
+from . import dummies
 from .auth import check_password, hash_password
 from .venue import Venue
 
@@ -26,8 +27,9 @@ class Refused(Exception):
 
 
 class Club:
-    def __init__(self, venue: Venue, db: sqlite3.Connection, now=lambda: int(time.time())):
+    def __init__(self, venue: Venue, db: sqlite3.Connection, now=lambda: int(time.time()), only: int | None = None):
         self.venue, self.db, self.now = venue, db, now
+        self.only = only  # the one real seat, if the others are only for show
         self.online: set[int] = set()
         self.hosts: set[int] = set()  # seats whose PC also runs this server
         self.dirty: set[int] = set()  # seats whose screens need a fresh snapshot
@@ -36,6 +38,7 @@ class Club:
         self.menu_changed = False
         self._depth = 0
         self._last_beat = 0
+        self._minute = 0
         beat = self._one("SELECT value FROM settings WHERE key = 'beat'")
         gap = self.now() - int(beat["value"]) if beat else 0
         if not 0 <= gap <= 60:
@@ -97,6 +100,8 @@ class Club:
     def check_seat(self, seat: int) -> int:
         if seat not in self.venue.seats:
             raise Refused("no_such_seat", 404)
+        if self.only not in (None, seat):
+            raise Refused("for_show")
         return seat
 
     def live(self, seat: int) -> sqlite3.Row | None:
@@ -185,6 +190,8 @@ class Club:
                     self._finish(s)
             if now - self._last_beat >= 10:
                 self._beat()
+        if self.only is not None and now // 60 != self._minute:  # made-up customers come and go on the minute
+            self._minute, self.floor_changed = now // 60, True
 
     # ---- sitting down ---------------------------------------------------------------------
 
@@ -666,7 +673,7 @@ class Club:
         )
         return {
             "seats": [
-                {
+                dummies.seat(self.venue, n, self.now()) if self.only not in (None, n) else {
                     "id": n,
                     "online": n in self.online,
                     "can_wake": bool(n in known and known[n]["mac"]),

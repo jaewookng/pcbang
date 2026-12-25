@@ -16,6 +16,7 @@
   let venue = $state.raw<Venue>()
   let view = $state.raw<SeatView>()
   let soldOut = $state.raw<string[]>([])
+  let counter = $state<string>() // where it opens, if this PC runs the server itself
   let docked = $state(false)
   let playing = $state(false)
   let games = $state.raw<string[]>()
@@ -31,6 +32,7 @@
       if (view?.session && !data.session) void finished()
       view = data
     } else if (type === 'sold_out') soldOut = data
+    else if (type === 'beat') counter = data ?? undefined
     else if (type === 'command') void shell.power(data)
   })
 
@@ -133,11 +135,11 @@
   <Pair paired={() => line.open()} />
 {:else if venue && view}
   {#if !session || !open}
-    <Lock {venue} {view} {act} />
+    <Lock {venue} {view} {counter} {act} />
   {:else if docked}
     <Dock seat={view.seat} {session} orders={view.orders} {act} home={() => (docked = false)} />
   {:else}
-    <Home {venue} {view} {session} {soldOut} {games} {act} {launch} {show} back={playing ? () => (docked = true) : undefined} />
+    <Home {venue} {view} {session} {soldOut} {games} {act} {launch} {show} {playing} dock={() => (docked = true)} />
   {/if}
 {/if}
 

@@ -32,7 +32,7 @@
     const id = seat?.id
     seat?.unread.length
     s?.id
-    if (id === undefined) return
+    if (id === undefined || seat?.for_show) return
     void get(`counter/seats/${id}/messages`).then((messages) => id === desk.selected && (talk = messages), () => {})
   })
   $effect(() => {
@@ -120,7 +120,11 @@
         {/each}
       {/each}
       <p class="row total"><span>{t('amount_due')}</span><span>{money(s.due)}</span></p>
+    {/if}
 
+    {#if seat.for_show}
+      <p class="muted show">{t('only_for_show')}</p>
+    {:else if s}
       {#if s.due}
         <h3>{t('take_and_end')}</h3>
         <div class="pay">
@@ -151,46 +155,51 @@
     {/if}
   </section>
 
-  <div class="actions">
-    {#if s}
-      {#if s.state === 'paused'}
-        <button class="button" onclick={() => seatAct('resume')}><Play size={16} />{t('resume')}</button>
-      {:else if s.state === 'settling'}
-        <button class="button" onclick={() => seatAct('resume')}><Play size={16} />{t('reopen')}</button>
-      {:else if s.state === 'active'}
-        <button class="button" onclick={() => seatAct('pause')}><Pause size={16} />{t('pause')}</button>
+  {#if !seat.for_show}
+    <div class="actions">
+      {#if s}
+        {#if s.state === 'paused'}
+          <button class="button" onclick={() => seatAct('resume')}><Play size={16} />{t('resume')}</button>
+        {:else if s.state === 'settling'}
+          <button class="button" onclick={() => seatAct('resume')}><Play size={16} />{t('reopen')}</button>
+        {:else if s.state === 'active'}
+          <button class="button" onclick={() => seatAct('pause')}><Pause size={16} />{t('pause')}</button>
+        {/if}
+        {#if s.state !== 'settling' && !desk.only}<button class="button" onclick={() => (desk.moving = seat.id)}><ArrowRightLeft size={16} />{t('move')}</button>{/if}
       {/if}
-      {#if s.state !== 'settling'}<button class="button" onclick={() => (desk.moving = seat.id)}><ArrowRightLeft size={16} />{t('move')}</button>{/if}
+      {#if seat.online}
+        <button class="button" onclick={() => power('restart')}><RotateCw size={16} />{t('yes_restart')}</button>
+        <button class="button" onclick={() => power('shutdown')}><Power size={16} />{t('yes_shutdown')}</button>
+      {:else if !desk.only}
+        {#if seat.can_wake}<button class="button" onclick={() => seatAct('power', { do: 'wake' })}><Power size={16} />{t('wake_pc')}</button>{/if}
+        <button class="button" onclick={async () => (pairing = await desk.act('pairing-code'))}><Plug size={16} />{t('pair_pc')}</button>
+      {/if}
+    </div>
+    {#if pairing}
+      <p class="sign code">{pairing.code}</p>
+      <p class="muted">{t('pair_code_is')}</p>
     {/if}
-    {#if seat.online}
-      <button class="button" onclick={() => power('restart')}><RotateCw size={16} />{t('yes_restart')}</button>
-      <button class="button" onclick={() => power('shutdown')}><Power size={16} />{t('yes_shutdown')}</button>
-    {:else}
-      {#if seat.can_wake}<button class="button" onclick={() => seatAct('power', { do: 'wake' })}><Power size={16} />{t('wake_pc')}</button>{/if}
-      <button class="button" onclick={async () => (pairing = await desk.act('pairing-code'))}><Plug size={16} />{t('pair_pc')}</button>
-    {/if}
-  </div>
-  {#if pairing}
-    <p class="sign code">{pairing.code}</p>
-    <p class="muted">{t('pair_code_is')}</p>
-  {/if}
 
-  {#if s}
-    <section class="talk">
-      <div class="scroll" bind:this={list} aria-live="polite">
-        {#each talk.filter((m) => m.at >= s.started_at) as m (m.id)}
-          <p class={{ mine: m.sender === 'counter' }}>{m.kind === 'call' ? t('staff_called') : m.body} <time class="muted">{timeOfDay(m.at)}</time></p>
-        {/each}
-      </div>
-      <form onsubmit={send}>
-        <input class="field" maxlength="200" bind:this={replyField} bind:value={reply} placeholder={t('write_message')} aria-label={t('write_message')} />
-        <button class="button" disabled={!reply.trim()}>{t('send')}</button>
-      </form>
-    </section>
+    {#if s}
+      <section class="talk">
+        <div class="scroll" bind:this={list} aria-live="polite">
+          {#each talk.filter((m) => m.at >= s.started_at) as m (m.id)}
+            <p class={{ mine: m.sender === 'counter' }}>{m.kind === 'call' ? t('staff_called') : m.body} <time class="muted">{timeOfDay(m.at)}</time></p>
+          {/each}
+        </div>
+        <form onsubmit={send}>
+          <input class="field" maxlength="200" bind:this={replyField} bind:value={reply} placeholder={t('write_message')} aria-label={t('write_message')} />
+          <button class="button" disabled={!reply.trim()}>{t('send')}</button>
+        </form>
+      </section>
+    {/if}
   {/if}
 {/if}
 
 <style>
+  .show {
+    margin-top: 16px;
+  }
   .none {
     display: grid;
     gap: 12px;

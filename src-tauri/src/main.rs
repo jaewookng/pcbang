@@ -1,13 +1,14 @@
-//! The Windows side of the PC bang. The screens come from the Python server at the counter; this
-//! app shows them and adds what a web page cannot do: lock the PC, start games, stay on top of them.
+//! The Windows side of the PC bang. The screens come from a Python server, which this app brings
+//! along and runs. The app shows them and adds what a web page cannot do: lock the PC, start games,
+//! stay on top of them.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod games;
+mod job;
 mod lock;
 mod server;
 mod setup;
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
@@ -16,16 +17,12 @@ use std::time::{Duration, Instant};
 use games::Games;
 use lock::Lock;
 use serde::{Deserialize, Serialize};
-use setup::{Role, Saved, Setup};
-use tauri::ipc::CapabilityBuilder;
-use tauri::path::BaseDirectory;
+use server::{first_of, Server};
+use setup::Saved;
 use tauri::webview::{Color, NewWindowResponse};
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 
-/// What the server's page may ask of this PC. Nothing here takes a path or a command line.
-const GRANTED: [&str; 8] =
-    ["allow-alive", "allow-shell-info", "allow-set-mode", "allow-drag", "allow-launch", "allow-close-games", "allow-power", "allow-leave-kiosk"];
 /// Chromium slows down pages it believes nobody sees, but the clock has to run behind a game too.
 /// The first part and the last are what Tauri sets on its own.
 const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion \
@@ -43,22 +40,12 @@ const STRIP: LogicalSize<f64> = LogicalSize::new(296.0, 80.0);
 struct Shell {
     file: PathBuf,
     saved: Mutex<Option<Saved>>,
-    /// Settings can be changed on first start, at the counter, or once the PIN was entered.
+    /// The PC can be set up, and the window closed: on first start, or once the password was entered.
     open: Mutex<bool>,
     lock: Mutex<Option<Lock>>,
     games: Mutex<Games>,
+    server: Mutex<Server>,
     heard: Mutex<Instant>,
-    granted: Mutex<HashSet<String>>,
-}
-
-impl Shell {
-    fn setup(&self) -> Option<Setup> {
-        self.saved.lock().unwrap().as_ref().map(|s| s.setup.clone())
-    }
-
-    fn is_seat(&self) -> bool {
-        self.setup().is_some_and(|s| s.role == Role::Seat)
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize)]
@@ -70,7 +57,7 @@ enum Mode {
     Home,
     /// A strip in the corner, on top of the game.
     Dock,
-    /// An ordinary window, for the counter and the settings.
+    /// An ordinary window, for setting up the PC.
     #[serde(skip)]
     Window,
 }
@@ -124,34 +111,29 @@ fn is_local(url: &Url) -> bool {
     url.scheme() == local.scheme() && url.host() == local.host() && url.port() == local.port()
 }
 
-/// The window shows the page inside the app and the server from the setup, and nothing else.
-fn may_open(app: &AppHandle, url: &Url) -> bool {
-    is_local(url) || app.state::<Shell>().setup().is_some_and(|s| s.url("/").origin() == url.origin())
+/// The window shows the page inside the app and those of the server, and nothing else.
+fn may_open(url: &Url) -> bool {
+    is_local(url) || url.origin() == server::url("/").origin()
 }
 
 // ---- for the page inside the app ----------------------------------------------------------
 
 #[tauri::command]
-fn read_setup(shell: State<Shell>) -> Option<Setup> {
-    shell.setup()
-}
-
-#[derive(Deserialize)]
-struct NewSetup {
-    #[serde(flatten)]
-    setup: Setup,
-    pin: String,
+fn is_set_up(shell: State<Shell>) -> bool {
+    shell.saved.lock().unwrap().is_some()
 }
 
 #[tauri::command(async)]
-fn save_setup(app: AppHandle, shell: State<Shell>, setup: NewSetup) -> Result<(), &'static str> {
+fn set_up(app: AppHandle, shell: State<Shell>, password: String, autostart: bool) -> Result<(), &'static str> {
     if !*shell.open.lock().unwrap() {
-        return Err("wrong_pin");
+        return Err("wrong_password");
     }
-    let saved = Saved::new(setup.setup, &setup.pin)?;
+    let saved = Saved::new(&password)?;
+    let mut server = shell.server.lock().unwrap();
+    server.set_password(&password).and_then(|()| server.keep_running()).map_err(|_| "server_failed")?;
     saved.store(&shell.file).map_err(|_| "bad_request")?;
     let starter = app.autolaunch();
-    let done = if saved.setup.autostart { starter.enable() } else { starter.disable() };
+    let done = if autostart { starter.enable() } else { starter.disable() };
     if let Err(problem) = done {
         eprintln!("start with Windows: {problem}"); // also reported when there was nothing to disable
     }
@@ -159,41 +141,31 @@ fn save_setup(app: AppHandle, shell: State<Shell>, setup: NewSetup) -> Result<()
     Ok(())
 }
 
-/// Opens the server's page if the server answers. The page inside the app keeps asking until then.
+/// Locks the PC and opens the server's page if the server answers. The page inside the app keeps
+/// asking until then.
 #[tauri::command(async)]
 fn connect(window: WebviewWindow, shell: State<Shell>) -> Result<bool, String> {
-    let Some(setup) = shell.setup() else { return Ok(false) };
-    if !server::answers(&setup.server) {
+    if shell.saved.lock().unwrap().is_none() || !server::answers() {
         return Ok(false);
     }
-    let origin = setup.url("/");
-    if shell.granted.lock().unwrap().insert(origin.to_string()) {
-        let grant = CapabilityBuilder::new(format!("server-{}", setup.server)).local(false).remote(origin.to_string()).window("main");
-        let grant = GRANTED.iter().fold(grant, |g, permission| g.permission(*permission));
-        window.add_capability(grant).map_err(|e| e.to_string())?;
-    }
-    *shell.open.lock().unwrap() = setup.role == Role::Counter;
-    let (mode, page) = if setup.role == Role::Seat { (Mode::Locked, "/seat") } else { (Mode::Window, "/counter") };
-    show(&window, mode).map_err(|e| e.to_string())?;
-    if setup.role == Role::Counter {
-        window.maximize().map_err(|e| e.to_string())?;
-    }
-    window.navigate(setup.url(page)).map_err(|e| e.to_string())?;
+    *shell.open.lock().unwrap() = false;
+    show(&window, Mode::Locked).map_err(|e| e.to_string())?;
+    window.navigate(server::url("/seat")).map_err(|e| e.to_string())?;
     Ok(true)
 }
 
-/// The server's page has already checked the counter password with the server. Without a server,
-/// the PIN on this PC decides, and leads to the settings.
+/// The server's page has already checked the counter password with the server. If the server does
+/// not answer, this app checks it, and leads back to setting up the PC.
 #[tauri::command(async)]
-fn leave_kiosk(window: WebviewWindow, shell: State<Shell>, pin: Option<String>) -> Result<(), String> {
+fn leave_kiosk(window: WebviewWindow, shell: State<Shell>, password: Option<String>) -> Result<(), String> {
     if !is_local(&window.url().map_err(|e| e.to_string())?) {
         shell.lock.lock().unwrap().take(); // restores what the lock changed in Windows
         window.app_handle().exit(0);
         return Ok(());
     }
-    if !shell.saved.lock().unwrap().as_ref().is_some_and(|s| s.opens_with(&pin.unwrap_or_default())) {
+    if !shell.saved.lock().unwrap().as_ref().is_some_and(|s| s.opens_with(&password.unwrap_or_default())) {
         std::thread::sleep(Duration::from_secs(1));
-        return Err("wrong_pin".into());
+        return Err("wrong_password".into());
     }
     *shell.open.lock().unwrap() = true;
     show(&window, Mode::Window).map_err(|e| e.to_string())
@@ -209,26 +181,16 @@ fn alive(shell: State<Shell>) {
 #[derive(Serialize)]
 struct Info {
     version: &'static str,
-    hostname: String,
-    mac: String,
     games: Vec<String>,
 }
 
 #[tauri::command(async)]
 fn shell_info(shell: State<Shell>) -> Info {
-    Info {
-        version: env!("CARGO_PKG_VERSION"),
-        hostname: std::env::var("COMPUTERNAME").unwrap_or_default(),
-        mac: shell.setup().map(|s| server::mac(&s.server)).unwrap_or_default(),
-        games: shell.games.lock().unwrap().installed(),
-    }
+    Info { version: env!("CARGO_PKG_VERSION"), games: shell.games.lock().unwrap().installed() }
 }
 
 #[tauri::command]
-fn set_mode(window: WebviewWindow, shell: State<Shell>, mode: Mode) -> Result<(), String> {
-    if !shell.is_seat() {
-        return Ok(());
-    }
+fn set_mode(window: WebviewWindow, mode: Mode) -> Result<(), String> {
     show(&window, mode).map_err(|e| e.to_string())
 }
 
@@ -286,26 +248,31 @@ fn main() {
         // front. That is always so on the lock screen, and nothing here needs raw input.
         .device_event_filter(tauri::DeviceEventFilter::Always)
         .invoke_handler(tauri::generate_handler![
-            alive, read_setup, save_setup, connect, leave_kiosk, shell_info, set_mode, drag, launch, close_games, power
+            alive, is_set_up, set_up, connect, leave_kiosk, shell_info, set_mode, drag, launch, close_games, power
         ])
         .setup(|app| {
-            let file = app.path().app_config_dir()?.join("setup.json");
+            let folder = app.path().app_config_dir()?;
+            let file = folder.join("setup.json");
             let saved = Saved::load(&file);
-            let is_seat = saved.as_ref().is_some_and(|s| s.setup.role == Role::Seat);
-            // The owner's own list survives updates. The one that ships is a starting point.
-            let own = PathBuf::from(std::env::var_os("ProgramData").unwrap_or_default()).join("PC Bang").join("games.json");
-            let shipped = app.path().resolve("games.json", BaseDirectory::Resource)?;
+            let is_set_up = saved.is_some();
+            // Files of the owner's own survive updates. The ones that ship are a starting point.
+            let own = PathBuf::from(std::env::var_os("ProgramData").unwrap_or_default()).join("PC Bang");
+            let shipped = std::env::current_exe()?.with_file_name("");
+            let venue = first_of([own.join("venue.toml"), shipped.join("server").join("venue.toml")]);
+            let mut server = Server::new(shipped.join("server").join("python.exe"), venue, folder);
+            if is_set_up {
+                let _ = server.keep_running(); // the page keeps asking, and the thread below tries again
+            }
             app.manage(Shell {
                 file,
                 saved: Mutex::new(saved),
-                open: Mutex::new(!is_seat),
+                open: Mutex::new(!is_set_up),
                 lock: Mutex::default(),
-                games: Mutex::new(Games::load(&[own, shipped])),
+                games: Mutex::new(Games::load(&[own.join("games.json"), shipped.join("games.json")])),
+                server: Mutex::new(server),
                 heard: Mutex::new(Instant::now()),
-                granted: Mutex::default(),
             });
 
-            let handle = app.handle().clone();
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("setup.html".into()))
                 .title("PC Bang")
                 .inner_size(WINDOW.width, WINDOW.height)
@@ -314,16 +281,19 @@ fn main() {
                 .visible(false)
                 .background_color(Color(0x14, 0x14, 0x15, 0xFF))
                 .additional_browser_args(BROWSER)
-                .on_navigation(move |url| may_open(&handle, url))
+                .on_navigation(may_open)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()?;
             no_browser_keys(&window)?;
-            show(&window, if is_seat { Mode::Locked } else { Mode::Window })?;
+            show(&window, if is_set_up { Mode::Locked } else { Mode::Window })?;
 
             let app = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(5));
                 let shell = app.state::<Shell>();
+                if shell.saved.lock().unwrap().is_some() {
+                    let _ = shell.server.lock().unwrap().keep_running();
+                }
                 if shell.heard.lock().unwrap().elapsed() > SILENCE {
                     *shell.heard.lock().unwrap() = Instant::now();
                     if let Some(window) = app.get_webview_window("main") {
@@ -334,10 +304,9 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // A seat is only left through the staff door.
+            // The lock screen is only left through the staff door.
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let shell = window.state::<Shell>();
-                if shell.is_seat() && !*shell.open.lock().unwrap() {
+                if !*window.state::<Shell>().open.lock().unwrap() {
                     api.prevent_close();
                 }
             }
@@ -374,9 +343,6 @@ mod tests {
 
     #[test]
     fn what_the_pages_send_is_understood() {
-        let sent = r#"{"role":"seat","server":"192.168.0.10","autostart":true,"pin":"4821"}"#;
-        let new: NewSetup = serde_json::from_str(sent).unwrap();
-        assert_eq!((new.setup.role, new.setup.autostart, new.pin.as_str()), (Role::Seat, true, "4821"));
         assert!(serde_json::from_str::<Mode>("\"locked\"").is_ok_and(|m| m == Mode::Locked));
         assert!(serde_json::from_str::<Mode>("\"window\"").is_err(), "only the app itself may open the lock like that");
         assert!(serde_json::from_str::<Power>("\"shutdown\"").is_ok());
@@ -385,8 +351,9 @@ mod tests {
     #[test]
     fn the_page_inside_the_app_is_told_apart_from_the_server() {
         assert!(is_local(&local_page()));
-        for other in ["http://192.168.0.10:8787/setup.html", "http://tauri.localhost:8787/", "https://tauri.localhost/", "http://localhost/"] {
-            assert!(!is_local(&Url::parse(other).unwrap()), "{other}");
+        assert!(may_open(&local_page()) && may_open(&server::url("/seat")) && !is_local(&server::url("/setup.html")));
+        for other in ["http://192.168.0.10:8787/seat", "http://tauri.localhost:8787/", "https://tauri.localhost/", "http://127.0.0.1/", "https://127.0.0.1:8787/"] {
+            assert!(!may_open(&Url::parse(other).unwrap()), "{other}");
         }
     }
 }

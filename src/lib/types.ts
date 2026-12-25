@@ -71,6 +71,8 @@ export type FloorSeat = {
   runs_server: boolean
   session: Session | null
   unread: Pick<Message, 'id' | 'at' | 'kind' | 'body'>[]
+  /** Not a PC but part of the scenery, with made-up customers. */
+  for_show?: true
 }
 export type Totals = { day: string; total: number; time: number; food: number; cash: number; card: number; free_minutes: number }
 export type FloorView = { seats: FloorSeat[]; orders: Order[]; today: Totals }

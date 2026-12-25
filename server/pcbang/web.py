@@ -9,6 +9,7 @@ import secrets
 import socket
 import time
 from collections import deque
+from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Annotated, Literal
@@ -167,6 +168,7 @@ class Hub:
         self.seats: dict[int, set[Line]] = {}
         self.counters: set[Line] = set()
         self.left: dict[int, float] = {}
+        self.address: str | None = None  # where the counter opens, for the lock screen
 
     def sweep(self) -> None:
         """A seat is offline once it has been gone for a few seconds. A page reload is faster than that."""
@@ -180,7 +182,7 @@ class Hub:
     def beat(self) -> None:
         """Keeps every screen's clock in step and lets it notice a dead line."""
         for line in self.counters.union(*self.seats.values()):
-            line.show("beat", None)
+            line.show("beat", self.address)
 
     def flush(self) -> None:
         club = self.club
@@ -237,7 +239,8 @@ def set_staff_password(club: Club, password: str) -> None:
     club.db.execute("DELETE FROM tokens WHERE kind = 'staff'")  # everyone signs in again
 
 
-def create_app(club: Club, demo: bool = False) -> FastAPI:
+def create_app(club: Club, demo: bool = False, address: Callable[[], str | None] | None = None) -> FastAPI:
+    """`address` tells where the counter opens. It is asked again and again, because a PC can change networks."""
     hub = Hub(club)
     brake = Brake(club.now)
     pairing = {"code": "", "until": 0}
@@ -255,6 +258,8 @@ def create_app(club: Club, demo: bool = False) -> FastAPI:
                 hub.sweep()
                 hub.flush()
                 if round_ % BEAT == 0:
+                    if address:
+                        hub.address = await asyncio.to_thread(address)
                     hub.beat()
             except Exception:
                 log.exception("tick failed")
@@ -290,6 +295,8 @@ def create_app(club: Club, demo: bool = False) -> FastAPI:
     def seat_of(conn: HTTPConnection) -> int | None:
         if demo and (named := conn.headers.get("x-seat") or conn.query_params.get("as")):
             return int(named) if named.isdecimal() and int(named) in club.venue.seats else None
+        if club.only is not None:  # the PC that this server runs on
+            return club.only if conn.client.host == "127.0.0.1" else None
         row = token_row(conn.cookies.get("pcbang_seat"), "seat")
         if row and row["seat"] in club.venue.seats:
             return row["seat"]
@@ -451,8 +458,11 @@ def create_app(club: Club, demo: bool = False) -> FastAPI:
             line.show("venue", club.venue.public())
             line.show("sold_out", club.sold_out())
             line.show("seat", club.seat_view(seat))
+            if hub.address:
+                line.show("beat", hub.address)
 
-        here = ws.client.host == ws.scope["server"][0] and not demo
+        # With other seats around, turning this PC off takes a second thought.
+        here = ws.client.host == ws.scope["server"][0] and not demo and club.only is None
         (club.hosts.add if here else club.hosts.discard)(seat)
         club.set_online(seat, True)
         hub.flush()
@@ -468,7 +478,7 @@ def create_app(club: Club, demo: bool = False) -> FastAPI:
     @app.post("/api/counter/sign-in")
     async def counter_sign_in(body: Secret, request: Request, response: Response):
         guarded(f"staff {request.client.host}", lambda: check_staff_password(body.password))
-        grant(response, "staff", None, STAFF_SHIFT)
+        grant(response, "staff", None, STAFF_SHIFT if club.only is None else COOKIE_LIFE)
         return {}
 
     @app.post("/api/counter/sign-out")

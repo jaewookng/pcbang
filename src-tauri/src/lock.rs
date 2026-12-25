@@ -24,7 +24,7 @@ mod system {
     use std::thread::JoinHandle;
 
     use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
-    use windows::core::w;
+    use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH, HBRUSH};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -113,10 +113,11 @@ mod system {
     unsafe fn stay_in_front(window: &WebviewWindow, hwnd: HWND, again: bool) -> bool {
         let mut owner = 0;
         GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut owner));
-        if owner == GetCurrentProcessId() {
+        let in_front = owner == GetCurrentProcessId();
+        if in_front && !behind_taskbar(hwnd) {
             return true;
         }
-        if again {
+        if again && !in_front {
             // The Start menu and the overview of all windows make way for a key, not for a window.
             // A swipe on a touchpad opens them too, and the keyboard hook does not hear of that.
             for flags in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] {
@@ -125,8 +126,17 @@ mod system {
         }
         // Asynchronous, because the main thread may be waiting for this one.
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS);
-        let _ = window.set_focus();
-        false
+        if !in_front {
+            let _ = window.set_focus();
+        }
+        in_front
+    }
+
+    /// Windows moves the taskbar behind a window that fills the screen, but not always at once.
+    unsafe fn behind_taskbar(hwnd: HWND) -> bool {
+        let next = |window: HWND| GetWindow(window, GW_HWNDPREV).ok();
+        // The order may change meanwhile, so there is a limit to how long this follows it.
+        FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()).is_ok_and(|bar| std::iter::successors(next(hwnd), |w| next(*w)).take(500).any(|w| w == bar))
     }
 
     unsafe fn cover(instance: HINSTANCE, others: &[Area]) -> Vec<HWND> {

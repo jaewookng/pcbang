@@ -239,7 +239,7 @@ try {
   step('sales add up, and a void takes the money back out')
 
   await counter.reload()
-  await counter.getByRole('button', { name: 'Tap here to hear' }).tap()
+  if (await counter.evaluate(() => 'AudioContext' in window)) await counter.getByRole('button', { name: 'Tap here to hear' }).tap() // WebKit on Windows is mute
   await counter.locator('.silent').waitFor({ state: 'detached' })
   await tile(3).tap()
   await slip.getByText('Sell time').waitFor()

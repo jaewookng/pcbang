@@ -28,12 +28,17 @@ def main() -> int:
     except VenueError as e:
         print(e, file=sys.stderr)
         return 2
-    club = Club(venue, db.connect(":memory:" if args.demo else str(args.data)))
+    if args.seat is not None and args.seat not in venue.seats:
+        print(f"There is no seat {args.seat} on the floor plan.", file=sys.stderr)
+        return 2
+    club = Club(venue, db.connect(":memory:" if args.demo else str(args.data)), only=args.seat)
 
     if args.command == "password":
-        password = getpass.getpass("New counter password: ")
-        if len(password) < 8:
-            print("Use at least 8 characters.", file=sys.stderr)
+        # The Windows app hands it over as a line of text, so that it never shows up in a list of programs.
+        asked = sys.stdin.isatty()
+        password = getpass.getpass("New counter password: ") if asked else sys.stdin.buffer.readline().decode().rstrip("\r\n")
+        if len(password) < 4:
+            print("Use at least 4 characters.", file=sys.stderr)
             return 2
         set_staff_password(club, password)
         print("Saved. The counter has to sign in again.")
@@ -56,10 +61,15 @@ def main() -> int:
             print(f"\nFirst start. The counter password is  {password}\nWrite it down: it is not shown again. Change it with: python -m pcbang password")
         print(f"\n{venue.name['en']} is open.")
         print(f"  Counter   {'  or  '.join(f'http://{a}' for a in lan)}   in the browser of an iPad or a PC")
-        print(f"  Seats     {'  or  '.join(lan)}   in the app. On this PC: localhost:{port}\n")
-    _stay_awake()
+        if args.seat is None:
+            print(f"  Seats     {'  or  '.join(lan)}   in their browsers. On this PC: localhost:{port}\n")
+        else:
+            print(f"  Seat {args.seat:<4} http://127.0.0.1:{port}/seat   on this PC. The other seats are only for show\n")
+    if args.seat is None:
+        _stay_awake()
     # Short pings, so the counter sees within seconds that a seat PC has dropped out.
-    uvicorn.run(create_app(club, demo=args.demo), host=host, port=port, log_level="warning",
+    counter = None if args.seat is None else lambda: _counter_address(port)
+    uvicorn.run(create_app(club, demo=args.demo, address=counter), host=host, port=port, log_level="warning",
                 ws_ping_interval=5, ws_ping_timeout=10, timeout_graceful_shutdown=3)
     return 0
 
@@ -71,7 +81,9 @@ def _arguments() -> argparse.Namespace:
     p.add_argument("--data", type=Path, default=Path("pcbang.db"), help="where sales and members are kept (default: pcbang.db)")
     p.add_argument("--host", help="address to listen on (default: every network card, or only this PC with --demo)")
     p.add_argument("--port", type=int)
-    p.add_argument("--demo", action="store_true", help="try it out with made-up customers")
+    kind = p.add_mutually_exclusive_group()
+    kind.add_argument("--demo", action="store_true", help="try it out with made-up customers")
+    kind.add_argument("--seat", type=int, metavar="N", help="this PC is seat N, and the other seats are only for show")
     return p.parse_args()
 
 
@@ -84,9 +96,13 @@ def _stay_awake() -> None:
         ctypes.windll.kernel32.SetThreadExecutionState(continuous | system_required)
 
 
+def _counter_address(port: int) -> str | None:
+    return "  /  ".join(f"http://{a}:{port}" for a in _lan_addresses() if a != "127.0.0.1") or None
+
+
 def _lan_addresses() -> list[str]:
-    """Where other PCs can reach this one, the likeliest first. There are several with several network
-    cards, some of them virtual. A VPN's address is left out unless there is no other."""
+    """Where other devices can reach this PC, the likeliest first. There are several with several
+    network cards, some of them virtual."""
     found = []
     # 192.0.2.1 stands for anywhere on the internet. The card that leads there comes first.
     for network in ("192.0.2.1", "192.168.255.255", "10.255.255.255", "172.31.255.255"):
@@ -99,10 +115,12 @@ def _lan_addresses() -> list[str]:
 
 
 def pick_lan(addresses: list[str]) -> list[str]:
+    """The first one always counts: some buildings hand out addresses that otherwise belong to VPNs.
+    The rest only counts if it looks like a home network."""
     networks = [ip_network(n) for n in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12")]
-    others = [a for a in dict.fromkeys(addresses) if not ip_address(a).is_loopback]
-    lan = [a for a in others if any(ip_address(a) in n for n in networks)]
-    return lan or others or ["127.0.0.1"]
+    usable = [a for a in dict.fromkeys(addresses) if not ip_address(a).is_loopback and not ip_address(a).is_link_local]
+    lan = [a for a in usable if any(ip_address(a) in n for n in networks)]
+    return list(dict.fromkeys(usable[:1] + lan)) or ["127.0.0.1"]
 
 
 if __name__ == "__main__":

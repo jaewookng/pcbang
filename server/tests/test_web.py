@@ -281,3 +281,49 @@ def test_a_pc_in_use_stays_paired(pair, app):
     assert "max-age=34560000" in cookie and "httponly" in cookie and "samesite=strict" in cookie
     assert "set-cookie" not in seat.get("/counter").headers
     assert "set-cookie" not in TestClient(app).get("/seat").headers
+
+
+@pytest.fixture
+def alone(club, monkeypatch):
+    """Seat 4 is real and runs the server. The others are only for show."""
+    monkeypatch.setattr("pcbang.web.CLOCK_JUMP", 10**9)
+    club.only = 4
+    set_staff_password(club, "4821")
+    return create_app(club, address=lambda: "http://192.168.0.10:8787")
+
+
+def test_the_only_seat_is_the_pc_that_runs_the_server(alone):
+    with TestClient(alone, client=("127.0.0.1", 50000)) as here:
+        with here.websocket_connect("/ws/seat") as ws:
+            view = next_of(ws, "seat")
+            assert view["seat"] == 4 and not view["runs_server"], "it may be turned off without a warning about others"
+            assert next_of(ws, "beat") == "http://192.168.0.10:8787"
+        assert here.post("/api/seat/call").status_code == 200
+    ipad = TestClient(alone, client=("192.168.0.55", 50000))
+    assert ipad.post("/api/seat/call").status_code == 401
+    with pytest.raises(WebSocketDisconnect), ipad.websocket_connect("/ws/seat") as ws:
+        ws.receive_json()
+
+
+def test_seats_for_show_look_real_but_nothing_happens_there(alone, club, clock):
+    with TestClient(alone, client=("192.168.0.55", 50000)) as ipad:
+        ipad.post("/api/counter/sign-in", json={"password": "4821"})
+        with ipad.websocket_connect("/ws/counter") as ws:
+            real, *show = sorted(next_of(ws, "floor")["seats"], key=lambda s: s["id"] != 4)
+            assert real["id"] == 4 and "for_show" not in real and all(s["for_show"] for s in show)
+        for path, body in [("guest", {"minutes": 60}), ("pause", None), ("say", {"body": "Hi"}), ("power", {"do": "shutdown"})]:
+            assert ipad.post(f"/api/counter/seats/1/{path}", json=body).json() == {"error": "for_show"}
+        assert ipad.post("/api/counter/seats/4/guest", json={"minutes": 60}).status_code == 200
+        assert ipad.post("/api/counter/seats/4/move", json={"to": 1}).json() == {"error": "for_show"}
+        clock.forward(minutes=40 * 24 * 60)
+        assert ipad.get("/api/counter/members").status_code == 200, "nobody types the password every evening at home"
+
+
+def test_the_floor_moves_on_by_itself(alone, club, clock):
+    club.tick()
+    club.floor_changed = False
+    club.tick()
+    assert not club.floor_changed
+    clock.forward(minutes=1)
+    club.tick()
+    assert club.floor_changed and not club.alerts
