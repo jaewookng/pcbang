@@ -1,0 +1,11 @@
+[
+  { "id": "lol", "path": "C:\\Riot Games\\Riot Client\\RiotClientServices.exe", "args": "--launch-product=league_of_legends --launch-patchline=live" },
+  { "id": "valorant", "path": "C:\\Riot Games\\Riot Client\\RiotClientServices.exe", "args": "--launch-product=valorant --launch-patchline=live" },
+  { "id": "pubg", "path": "%ProgramFiles(x86)%\\Steam\\steam.exe", "args": "-applaunch 578080" },
+  { "id": "cs2", "path": "%ProgramFiles(x86)%\\Steam\\steam.exe", "args": "-applaunch 730" },
+  { "id": "overwatch", "path": "%ProgramFiles(x86)%\\Battle.net\\Battle.net.exe", "args": "--exec=\"launch Pro\"" },
+  { "id": "starcraft", "path": "%ProgramFiles(x86)%\\Battle.net\\Battle.net.exe", "args": "--exec=\"launch S1\"" },
+  { "id": "steam", "path": "%ProgramFiles(x86)%\\Steam\\steam.exe" },
+  { "id": "discord", "path": "%LOCALAPPDATA%\\Discord\\Update.exe", "args": "--processStart Discord.exe" },
+  { "id": "browser", "path": "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" }
+]

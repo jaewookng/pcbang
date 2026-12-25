@@ -1,0 +1,264 @@
+/* A PC room with the lights off: neutral graphite, one signal yellow that means "look here", and
+   paper for anything that is about money. Do Hyeon, cut like old Korean shop signs, is for what
+   has to be read from across the room. */
+
+@font-face {
+  font-family: 'Do Hyeon';
+  font-display: block;
+  src: url('@fontsource/do-hyeon/files/do-hyeon-latin-400-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+2013-2014, U+2018-201D, U+2026;
+}
+@font-face {
+  font-family: 'Do Hyeon';
+  font-display: block;
+  src: url('@fontsource/do-hyeon/files/do-hyeon-korean-400-normal.woff2') format('woff2');
+  unicode-range: U+1100-11FF, U+3130-318F, U+AC00-D7AF, U+20A9;
+}
+@font-face {
+  font-family: 'Pretendard';
+  font-weight: 45 920;
+  font-display: block;
+  src: url('pretendard/dist/web/variable/woff2/PretendardVariable.woff2') format('woff2-variations');
+}
+
+:root {
+  --floor: #141415;
+  --wall: #19191b;
+  --raised: #232325;
+  --raised-2: #2e2e31;
+  --line: rgb(237 237 237 / 0.08);
+  --line-2: rgb(237 237 237 / 0.18);
+  --ink: #ededed;
+  --ink-2: #a1a1a6;
+  --ink-3: #85858b;
+
+  --signal: #ffc93c;
+  --signal-ink: #1b1a17;
+  --stop: #f0616a;
+
+  --paper: #f4f0e6;
+  --paper-2: #e9e3d4;
+  --paper-ink: #1c1a17;
+  --paper-ink-2: #5e5649;
+  --paper-line: rgb(28 26 23 / 0.16);
+  --paper-stop: #b3261e;
+
+  --sign: 'Do Hyeon', 'Pretendard', 'Malgun Gothic', sans-serif;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--floor);
+  color: var(--ink);
+  font: 400 15px/1.5 'Pretendard', 'Malgun Gothic', sans-serif;
+  font-variant-numeric: tabular-nums;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  list-style: none;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+button {
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+svg.lucide {
+  flex: none;
+  stroke-width: 1.75;
+}
+
+:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+.sign {
+  font-family: var(--sign);
+  font-weight: 400;
+  line-height: 1;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--ink);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 140ms var(--ease), transform 140ms var(--ease);
+}
+.button:hover:not(:disabled) {
+  background: var(--raised-2);
+}
+.button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.button:disabled {
+  opacity: 0.45;
+}
+.button.main {
+  background: var(--ink);
+  color: var(--signal-ink);
+}
+.button.main:hover:not(:disabled) {
+  background: #fff;
+}
+.button.big {
+  min-height: 56px;
+  padding: 0 24px;
+  font-size: 17px;
+}
+
+.field {
+  width: 100%;
+  height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--wall);
+  user-select: text;
+  transition: border-color 140ms var(--ease);
+}
+.field::placeholder {
+  color: var(--ink-3);
+}
+.field:focus {
+  border-color: var(--ink-2);
+  outline: none;
+}
+
+.problem {
+  color: var(--stop);
+}
+
+/* The slip: a ruled paper form. Money, and only money, is on paper. */
+.slip {
+  background: var(--paper);
+  color: var(--paper-ink);
+  border-radius: 3px;
+}
+.slip .button {
+  background: var(--paper-2);
+  color: var(--paper-ink);
+}
+.slip .button:hover:not(:disabled) {
+  background: #dfd8c6;
+}
+.slip .button.main {
+  background: var(--paper-ink);
+  color: var(--paper);
+}
+.slip .button.main:hover:not(:disabled) {
+  background: #38342d;
+}
+.slip .field {
+  background: #fbf9f3;
+  border-color: var(--paper-line);
+}
+.slip .field:focus {
+  border-color: var(--paper-ink-2);
+}
+.slip .field::placeholder,
+.slip .muted {
+  color: var(--paper-ink-2);
+}
+.slip .problem {
+  color: var(--paper-stop);
+}
+.slip :focus-visible {
+  outline-color: var(--paper-ink);
+}
+.slip .row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--paper-line);
+}
+.slip .row > :last-child {
+  text-align: right;
+}
+.slip .total {
+  border-top: 3px double var(--paper-ink);
+  border-bottom: 0;
+  margin-top: 8px;
+  padding-top: 12px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.muted {
+  color: var(--ink-2);
+}
+
+.keycap {
+  padding: 0 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  color: var(--ink-3);
+  font: 500 12px/18px 'Pretendard', sans-serif;
+}
+
+.scroll {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--raised-2) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

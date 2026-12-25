@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "local",
+  "description": "The setup page that ships inside the app. What the server's page may do is granted in main.rs, for the one address in the setup.",
+  "windows": ["main"],
+  "permissions": ["allow-alive", "allow-read-setup", "allow-save-setup", "allow-connect", "allow-leave-kiosk"]
+}

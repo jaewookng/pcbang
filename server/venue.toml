@@ -1,0 +1,170 @@
+# Everything about the venue lives here. Restart the server after editing.
+# Any name can be plain text ("Ramen") or one text per language ({ en = "Ramen", ko = "라면" }).
+
+name = "PC Bang"
+language = "en"            # first language on screen: "en" or "ko". Every screen has a switch.
+currency = "KRW"           # prices below are whole units: 1500 is ₩1,500. For USD, 1500 is $15.00.
+port = 8787
+day_starts_at = "06:00"    # when a new sales day begins
+
+# Seat PCs are paired once with a code. If yours forget everything at restart (diskless), let the
+# server know them by address instead: seat 1 has this address, seat 2 the next one, and so on.
+# first_seat_ip = "192.168.0.101"
+
+[session]
+hold_minutes = 3           # when prepaid time runs out, keep the seat locked this long for a top-up
+after = "lock"             # what the PC does when a session ends: "lock" or "restart"
+
+[postpaid]                 # play first, pay at the counter
+unit_minutes = 10          # charged per started block of this many minutes
+minimum = 1000
+round_to = 100             # round charges up to this
+
+[[packages]]               # prepaid time
+minutes = 60
+price = 1500
+[[packages]]
+minutes = 180
+price = 4000
+[[packages]]
+minutes = 300
+price = 6000
+[[packages]]
+minutes = 600
+price = 11000
+
+# The floor as you see it from the counter. Numbers are seats, a dot is empty floor and a word
+# is a fixture (counter, kitchen, door, wc, smoking). Repeat a word to make it wider.
+[floor]
+plan = """
+ 1  2  3  4  5  6  .  7  8  9 10 11 12
+13 14 15 16 17 18  . 19 20 21 22 23 24
+ .  .  .  .  .  .  .  .  .  .  .  .  .
+25 26 27 28 29 30  . 31 32  . 33 34  .
+35 36 37 38 39 40  .  .  .  .  .  .  .
+ .  .  .  .  .  .  .  .  .  .  .  .  .
+door door . wc wc smoking smoking . kitchen kitchen counter counter counter
+"""
+
+[[zones]]
+name = { en = "Standard", ko = "일반석" }
+seats = "1-24"
+per_hour = 1500            # postpaid price
+
+[[zones]]
+name = { en = "Premium", ko = "프리미엄석" }
+seats = "25-30, 35-40"
+per_hour = 2000
+
+[[zones]]
+name = { en = "Couple", ko = "커플석" }
+seats = "31-34"
+per_hour = 2500
+
+[[notices]]
+en = "Smoking is only allowed in the smoking booth"
+ko = "흡연은 흡연 부스에서만 가능합니다"
+[[notices]]
+en = "Sign out of your game accounts before you leave"
+ko = "자리를 떠나기 전에 게임 계정을 로그아웃해 주세요"
+
+# Games on the launcher wall. The file path for each id is in games.json on the seat PC.
+# sign = [background, lettering], shape = "plain", "wide" or "tall"
+[[games]]
+id = "lol"
+name = { en = "League of Legends", ko = "리그 오브 레전드" }
+sign = ["#1D4E9E", "#FFFFFF"]
+shape = "wide"
+[[games]]
+id = "valorant"
+name = { en = "VALORANT", ko = "발로란트" }
+sign = ["#D8402F", "#FFFFFF"]
+[[games]]
+id = "fconline"
+name = "FC Online"
+sign = ["#F2EDDF", "#17633F"]
+[[games]]
+id = "pubg"
+name = { en = "PUBG", ko = "배틀그라운드" }
+sign = ["#F0B92B", "#1B1A17"]
+shape = "wide"
+[[games]]
+id = "overwatch"
+name = { en = "Overwatch", ko = "오버워치" }
+sign = ["#F2EDDF", "#C9511F"]
+[[games]]
+id = "suddenattack"
+name = { en = "Sudden Attack", ko = "서든어택" }
+sign = ["#2B2C2F", "#F0B92B"]
+shape = "tall"
+[[games]]
+id = "maplestory"
+name = { en = "MapleStory", ko = "메이플스토리" }
+sign = ["#C9511F", "#FFFFFF"]
+shape = "tall"
+[[games]]
+id = "lostark"
+name = { en = "Lost Ark", ko = "로스트아크" }
+sign = ["#17633F", "#F2EDDF"]
+[[games]]
+id = "dnf"
+name = { en = "Dungeon & Fighter", ko = "던전앤파이터" }
+sign = ["#F2EDDF", "#1D4E9E"]
+[[games]]
+id = "starcraft"
+name = { en = "StarCraft", ko = "스타크래프트" }
+sign = ["#1D4E9E", "#F0B92B"]
+[[games]]
+id = "cs2"
+name = { en = "Counter-Strike 2", ko = "카운터 스트라이크 2" }
+sign = ["#F0B92B", "#1B1A17"]
+[[games]]
+id = "steam"
+name = { en = "Steam", ko = "스팀" }
+sign = ["#2B2C2F", "#F2EDDF"]
+kind = "app"
+[[games]]
+id = "discord"
+name = { en = "Discord", ko = "디스코드" }
+sign = ["#2B2C2F", "#F2EDDF"]
+kind = "app"
+[[games]]
+id = "browser"
+name = { en = "Web browser", ko = "인터넷" }
+sign = ["#2B2C2F", "#F2EDDF"]
+kind = "app"
+
+[[menu]]
+category = { en = "Ramen", ko = "라면" }
+items = [
+  { id = "ramen", name = { en = "Ramen", ko = "라면" }, price = 4000 },
+  { id = "ramen-cheese", name = { en = "Cheese ramen", ko = "치즈라면" }, price = 4500 },
+  { id = "ramen-dumpling", name = { en = "Dumpling ramen", ko = "만두라면" }, price = 5000 },
+  { id = "jjapa", name = { en = "Black bean noodles", ko = "짜장라면" }, price = 4500 },
+]
+[[menu]]
+category = { en = "Rice", ko = "식사" }
+items = [
+  { id = "kimchi-rice", name = { en = "Kimchi fried rice", ko = "김치볶음밥" }, price = 6500 },
+  { id = "pork-bowl", name = { en = "Spicy pork bowl", ko = "제육덮밥" }, price = 7000 },
+  { id = "chicken-mayo", name = { en = "Chicken mayo bowl", ko = "치킨마요덮밥" }, price = 6500 },
+  { id = "egg", name = { en = "Add a fried egg", ko = "계란후라이 추가" }, price = 1000 },
+]
+[[menu]]
+category = { en = "Snacks", ko = "간식" }
+items = [
+  { id = "tteokbokki", name = { en = "Tteokbokki", ko = "떡볶이" }, price = 5000 },
+  { id = "hotdog", name = { en = "Corn dog", ko = "핫도그" }, price = 3000 },
+  { id = "chicken", name = { en = "Popcorn chicken", ko = "팝콘치킨" }, price = 5500 },
+  { id = "fries", name = { en = "Fries", ko = "감자튀김" }, price = 3500 },
+  { id = "sausage", name = { en = "Sausage", ko = "소시지" }, price = 2500 },
+]
+[[menu]]
+category = { en = "Drinks", ko = "음료" }
+items = [
+  { id = "iced-americano", name = { en = "Iced americano", ko = "아이스 아메리카노" }, price = 2500 },
+  { id = "iced-tea", name = { en = "Peach iced tea", ko = "복숭아 아이스티" }, price = 2500 },
+  { id = "cola", name = { en = "Cola", ko = "콜라" }, price = 2000 },
+  { id = "energy", name = { en = "Energy drink", ko = "에너지 드링크" }, price = 2500 },
+  { id = "water", name = { en = "Water", ko = "생수" }, price = 1000 },
+]
