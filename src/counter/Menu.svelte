@@ -69,8 +69,10 @@
     color: var(--ink-2);
     white-space: nowrap;
   }
-  button:hover .sign {
-    color: var(--signal);
+  @media (hover: hover) {
+    button:hover .sign {
+      color: var(--signal);
+    }
   }
   .out .sign {
     color: var(--ink-3);

@@ -16,6 +16,8 @@ export const shell = {
   alive: () => ask<void>('alive'),
   info: () => ask<ShellInfo>('shell_info'),
   setMode: (mode: Mode) => ask<void>('set_mode', { mode }),
+  /** Call it while the mouse button is down on the strip. */
+  drag: () => ask<void>('drag'),
   launch: (game: string) => ask<void>('launch', { game }),
   closeGames: () => ask<void>('close_games'),
   power: (action: 'restart' | 'shutdown') => ask<void>('power', { action }),

@@ -7,5 +7,5 @@
   { "id": "starcraft", "path": "%ProgramFiles(x86)%\\Battle.net\\Battle.net.exe", "args": "--exec=\"launch S1\"" },
   { "id": "steam", "path": "%ProgramFiles(x86)%\\Steam\\steam.exe" },
   { "id": "discord", "path": "%LOCALAPPDATA%\\Discord\\Update.exe", "args": "--processStart Discord.exe" },
-  { "id": "browser", "path": "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" }
+  { "id": "browser", "path": "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe", "args": "--inprivate --no-first-run --user-data-dir=\"%LOCALAPPDATA%\\PC Bang\\browser\"" }
 ]

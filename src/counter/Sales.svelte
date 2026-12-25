@@ -106,7 +106,7 @@
     font-size: 32px;
   }
   header .button {
-    width: 40px;
+    width: max(40px, var(--tap));
     padding: 0;
   }
   table {
@@ -139,11 +139,16 @@
     text-decoration: line-through;
   }
   .link {
+    min-height: var(--tap);
+    margin-right: -12px;
+    padding: 0 12px;
     color: var(--ink-3);
     font-size: 14px;
   }
-  .link:hover {
-    color: var(--stop);
+  @media (hover: hover) {
+    .link:hover {
+      color: var(--stop);
+    }
   }
   .slip {
     position: sticky;
@@ -157,5 +162,36 @@
   }
   .gap {
     margin-top: 16px;
+  }
+
+  @media (max-width: 1339px) {
+    .sales {
+      grid-template-columns: minmax(0, 1fr) 320px;
+      gap: 24px;
+    }
+  }
+  @media (max-width: 1339px) and (orientation: portrait) {
+    .sales {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .slip {
+      position: static;
+      order: -1;
+      display: grid;
+      grid-template: auto auto / auto;
+      grid-auto-flow: column;
+      grid-auto-columns: 1fr;
+      gap: 0 24px;
+      padding: 12px 20px;
+    }
+    .sum {
+      grid-row: span 2;
+      align-self: center;
+      padding: 0;
+      border: 0;
+    }
+    .gap {
+      margin-top: 0;
+    }
   }
 </style>

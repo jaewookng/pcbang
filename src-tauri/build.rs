@@ -10,6 +10,7 @@ fn main() {
             "leave_kiosk",
             "shell_info",
             "set_mode",
+            "drag",
             "launch",
             "close_games",
             "power",

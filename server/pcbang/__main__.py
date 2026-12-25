@@ -41,20 +41,23 @@ def main() -> int:
 
     port = args.port or venue.port
     host = args.host or ("127.0.0.1" if args.demo else "0.0.0.0")
-    here = f"http://localhost:{port}"
+    lan = [f"{address}:{port}" for address in _lan_addresses()]
     if args.demo:
         demo.fill(club)
         set_staff_password(club, "demo")
-        print(f"\nDemo: made-up customers, nothing is saved.\n  Counter   {here}/counter   password: demo")
-        print(f"  A seat    {here}/seat?as=12   member: demo / {demo.PASSWORD}\n")
+        here = lan[0] if host == "0.0.0.0" else f"localhost:{port}"
+        print(f"\nDemo: made-up customers, nothing is saved.\n  Counter   http://{here}/counter   password: demo")
+        print(f"  A seat    http://{here}/seat?as=12   member: demo / {demo.PASSWORD}\n")
     else:
         if not staff_password_is_set(club):
             letters = "abcdefghjkmnpqrstuvwxyz23456789"
             password = "-".join("".join(secrets.choice(letters) for _ in range(4)) for _ in range(3))
             set_staff_password(club, password)
             print(f"\nFirst start. The counter password is  {password}\nWrite it down: it is not shown again. Change it with: python -m pcbang password")
-        seats = "  or  ".join(f"{address}:{port}" for address in _lan_addresses())
-        print(f"\n{venue.name['en']} is open.\n  Counter   {here}/counter\n  Seats     {seats}\n")
+        print(f"\n{venue.name['en']} is open.")
+        print(f"  Counter   {'  or  '.join(f'http://{a}' for a in lan)}   in the browser of an iPad or a PC")
+        print(f"  Seats     {'  or  '.join(lan)}   in the app. On this PC: localhost:{port}\n")
+    _stay_awake()
     # Short pings, so the counter sees within seconds that a seat PC has dropped out.
     uvicorn.run(create_app(club, demo=args.demo), host=host, port=port, log_level="warning",
                 ws_ping_interval=5, ws_ping_timeout=10, timeout_graceful_shutdown=3)
@@ -72,23 +75,34 @@ def _arguments() -> argparse.Namespace:
     return p.parse_args()
 
 
+def _stay_awake() -> None:
+    """A laptop falls asleep even while others play through it. This ends with the program."""
+    if sys.platform == "win32":
+        import ctypes
+
+        continuous, system_required = 0x80000000, 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(continuous | system_required)
+
+
 def _lan_addresses() -> list[str]:
-    """Where other PCs can reach this one. With several network cards there are several, and a VPN's
-    address is left out unless there is no other."""
-    found = set()
-    with suppress(OSError):
-        found.update(socket.gethostbyname_ex(socket.gethostname())[2])
-    for network in ("192.168.255.255", "10.255.255.255", "172.31.255.255"):
+    """Where other PCs can reach this one, the likeliest first. There are several with several network
+    cards, some of them virtual. A VPN's address is left out unless there is no other."""
+    found = []
+    # 192.0.2.1 stands for anywhere on the internet. The card that leads there comes first.
+    for network in ("192.0.2.1", "192.168.255.255", "10.255.255.255", "172.31.255.255"):
         with suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect((network, 1))  # sends nothing, only picks the network card
-            found.add(s.getsockname()[0])
+            found.append(s.getsockname()[0])
+    with suppress(OSError):
+        found += socket.gethostbyname_ex(socket.gethostname())[2]
     return pick_lan(found)
 
 
-def pick_lan(addresses: set[str]) -> list[str]:
-    lan = [ip_network(n) for n in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12")]
-    inside = [[a for a in sorted(addresses) if ip_address(a) in n] for n in lan]
-    return sum(inside, []) or sorted(a for a in addresses if not ip_address(a).is_loopback) or ["127.0.0.1"]
+def pick_lan(addresses: list[str]) -> list[str]:
+    networks = [ip_network(n) for n in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12")]
+    others = [a for a in dict.fromkeys(addresses) if not ip_address(a).is_loopback]
+    lan = [a for a in others if any(ip_address(a) in n for n in networks)]
+    return lan or others or ["127.0.0.1"]
 
 
 if __name__ == "__main__":

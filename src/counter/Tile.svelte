@@ -63,15 +63,9 @@
     line-height: 1.2;
     transition: background-color 140ms var(--ease);
   }
-  .tile:hover {
-    background: var(--raised);
-  }
   .on {
     background: #333337;
     color: var(--ink);
-  }
-  .on:hover {
-    background: #3d3d42;
   }
   .off {
     background: none;
@@ -80,8 +74,16 @@
   .over {
     background: #4a2326;
   }
-  .over:hover {
-    background: #5a2a2e;
+  @media (hover: hover) {
+    .tile:hover {
+      background: var(--raised);
+    }
+    .on:hover {
+      background: #3d3d42;
+    }
+    .over:hover {
+      background: #5a2a2e;
+    }
   }
   .dim {
     opacity: 0.35;
@@ -151,7 +153,12 @@
     inset: auto 0 0;
   }
 
-  /* Small counter screens, or big floors. */
+  /* Small counter screens, or big floors. Times and amounts shrink with the tile, so they stay whole. */
+  @media (max-width: 1339px) {
+    .tile {
+      padding: 6px 5px 8px;
+    }
+  }
   @container (max-width: 72px) {
     .top {
       flex-direction: column;
@@ -165,15 +172,18 @@
     }
     .time {
       margin-top: 2px;
-      font-size: 20px;
+      font-size: min(20px, 42cqw);
     }
     .due {
-      margin: 2px -4px 0;
-      padding: 2px 4px;
-      font-size: 11px;
+      align-self: stretch;
+      margin: 2px -3px 0;
+      padding: 2px 0;
+      font-size: min(14px, 28cqw);
+      text-align: center;
     }
     .small {
       font-size: 12px;
+      white-space: normal;
     }
   }
   @container (max-height: 88px) {

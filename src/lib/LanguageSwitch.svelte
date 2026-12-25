@@ -8,13 +8,15 @@
 
 <style>
   .switch {
-    height: 32px;
+    height: max(32px, var(--tap));
     padding: 0 8px;
     border-radius: 6px;
     color: var(--ink-2);
     font-size: 14px;
   }
-  .switch:hover {
-    color: var(--ink);
+  @media (hover: hover) {
+    .switch:hover {
+      color: var(--ink);
+    }
   }
 </style>

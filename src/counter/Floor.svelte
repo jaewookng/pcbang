@@ -43,18 +43,17 @@
 <style>
   .room {
     position: relative;
-    display: grid;
     height: 100%;
-    padding: 24px;
   }
   .plan {
     display: grid;
     gap: 6px;
-    place-content: center;
-    justify-content: stretch;
-    max-width: 1560px;
-    width: 100%;
+    place-content: safe center;
+    max-width: 1608px;
+    height: 100%;
     margin: 0 auto;
+    padding: 24px;
+    overflow: auto; /* a big room on a small screen */
   }
   .cell {
     min-width: 0;
@@ -91,5 +90,12 @@
   .moving .button {
     background: var(--signal-ink);
     color: var(--signal);
+  }
+
+  @media (max-width: 1339px) {
+    .plan {
+      gap: 4px;
+      padding: 16px;
+    }
   }
 </style>

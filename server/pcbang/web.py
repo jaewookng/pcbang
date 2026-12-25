@@ -452,6 +452,8 @@ def create_app(club: Club, demo: bool = False) -> FastAPI:
             line.show("sold_out", club.sold_out())
             line.show("seat", club.seat_view(seat))
 
+        here = ws.client.host == ws.scope["server"][0] and not demo
+        (club.hosts.add if here else club.hosts.discard)(seat)
         club.set_online(seat, True)
         hub.flush()
         lines = hub.seats.setdefault(seat, set())

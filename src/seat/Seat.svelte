@@ -5,7 +5,7 @@
   import { Line } from '../lib/line.svelte'
   import { explain } from '../lib/problem'
   import { inShell, shell, type Mode } from '../lib/shell'
-  import { chime, say } from '../lib/sound'
+  import { chime, say } from '../lib/sound.svelte'
   import { leftOf } from '../lib/time'
   import type { SeatView, Venue } from '../lib/types'
   import Dock from './Dock.svelte'
@@ -94,7 +94,7 @@
 
   async function finished() {
     await shell.closeGames()
-    if (venue?.after === 'restart') await shell.power('restart')
+    if (venue?.after === 'restart' && !view?.runs_server) await shell.power('restart')
   }
 
   function show(text: string) {

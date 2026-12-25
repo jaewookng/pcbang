@@ -62,12 +62,13 @@ export type Order = {
 }
 
 export type Message = { id: number; at: number; sender: 'seat' | 'counter'; kind: 'text' | 'call'; body: string }
-export type SeatView = { seat: number; session: Session | null; orders: Order[]; messages: Message[] }
+export type SeatView = { seat: number; runs_server: boolean; session: Session | null; orders: Order[]; messages: Message[] }
 
 export type FloorSeat = {
   id: number
   online: boolean
   can_wake: boolean
+  runs_server: boolean
   session: Session | null
   unread: Pick<Message, 'id' | 'at' | 'kind' | 'body'>[]
 }

@@ -41,15 +41,19 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
+    align-content: center;
     align-items: baseline;
     gap: 0 8px;
+    min-height: var(--tap);
     padding: 8px 10px;
     border-radius: 6px;
     background: var(--paper-2);
     font-size: 14px;
   }
-  .amounts button:hover {
-    background: #dfd8c6;
+  @media (hover: hover) {
+    .amounts button:hover {
+      background: #dfd8c6;
+    }
   }
   .amounts [aria-pressed='true'] {
     box-shadow: inset 0 0 0 2px var(--paper-ink);

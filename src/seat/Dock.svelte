@@ -5,7 +5,7 @@
   import Digits from '../lib/Digits.svelte'
   import { countdown } from '../lib/format'
   import { t } from '../lib/i18n.svelte'
-  import { inShell } from '../lib/shell'
+  import { inShell, shell } from '../lib/shell'
   import TimeBar from '../lib/TimeBar.svelte'
   import { leftOf, playedOf, shareOf, toneOf } from '../lib/time'
   import type { Order, Session } from '../lib/types'
@@ -17,10 +17,16 @@
   const tone = $derived(toneOf(session))
   const cooking = $derived(orders.some((o) => o.kind === 'food' && o.state === 'preparing'))
   let called = $state(false)
+
+  /** The strip may be over something the customer needs, so it can be pushed aside. */
+  function grab(event: PointerEvent) {
+    if (event.pointerType === 'mouse' && event.button === 0 && !(event.target as Element).closest('button')) void shell.drag()
+  }
 </script>
 
 {#if !inShell}<p class="game muted">{t('game_here')}</p>{/if}
-<div class={['dock', tone, { browser: !inShell }]}>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class={['dock', tone, { browser: !inShell }]} onpointerdown={grab}>
   <p class="sign seat">{seat}</p>
   <div class="time">
     <p class="sign"><Digits value={countdown(prepaid ? leftOf(session) : playedOf(session))} /></p>
@@ -44,15 +50,17 @@
     height: 100%;
     padding: 0 8px 0 12px;
     background: var(--wall);
+    cursor: move;
   }
   .browser {
     position: fixed;
-    top: 16px;
+    top: 96px;
     right: 16px;
     width: 296px;
     height: 80px;
     border: 1px solid var(--line-2);
     border-radius: 10px;
+    cursor: default;
   }
   .seat {
     display: grid;

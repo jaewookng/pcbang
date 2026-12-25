@@ -24,7 +24,8 @@ use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, State, Url, Webvi
 use tauri_plugin_autostart::ManagerExt;
 
 /// What the server's page may ask of this PC. Nothing here takes a path or a command line.
-const GRANTED: [&str; 7] = ["allow-alive", "allow-shell-info", "allow-set-mode", "allow-launch", "allow-close-games", "allow-power", "allow-leave-kiosk"];
+const GRANTED: [&str; 8] =
+    ["allow-alive", "allow-shell-info", "allow-set-mode", "allow-drag", "allow-launch", "allow-close-games", "allow-power", "allow-leave-kiosk"];
 /// Chromium slows down pages it believes nobody sees, but the clock has to run behind a game too.
 /// The first part and the last are what Tauri sets on its own.
 const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion \
@@ -91,9 +92,10 @@ fn show(window: &WebviewWindow, mode: Mode) -> tauri::Result<()> {
         if let Some(monitor) = window.primary_monitor()? {
             let (area, scale) = (monitor.work_area(), monitor.scale_factor());
             let size = STRIP.to_physical::<u32>(scale);
-            let gap = (16.0 * scale) as i32;
+            // Below the buttons of a window that fills the screen, and below a browser's toolbar.
+            let (right, top) = ((16.0 * scale) as i32, (96.0 * scale) as i32);
             window.set_size(size)?;
-            window.set_position(PhysicalPosition::new(area.position.x + area.size.width as i32 - size.width as i32 - gap, area.position.y + gap))?;
+            window.set_position(PhysicalPosition::new(area.position.x + area.size.width as i32 - size.width as i32 - right, area.position.y + top))?;
         }
     } else if mode == Mode::Window || !KIOSK {
         window.set_size(WINDOW)?; // it may have been the strip before
@@ -230,6 +232,15 @@ fn set_mode(window: WebviewWindow, shell: State<Shell>, mode: Mode) -> Result<()
     show(&window, mode).map_err(|e| e.to_string())
 }
 
+/// Moves the strip along with the mouse until its button is let go. The other screens stay put.
+#[tauri::command]
+fn drag(window: WebviewWindow) -> tauri::Result<()> {
+    if window.is_fullscreen()? {
+        return Ok(());
+    }
+    window.start_dragging()
+}
+
 #[tauri::command(async)]
 fn launch(shell: State<Shell>, game: String) -> Result<(), &'static str> {
     shell.games.lock().unwrap().launch(&game)
@@ -271,8 +282,11 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_autostart::Builder::new().build())
+        // Windows skips the key hook of a program that reads raw input whenever that program is in
+        // front. That is always so on the lock screen, and nothing here needs raw input.
+        .device_event_filter(tauri::DeviceEventFilter::Always)
         .invoke_handler(tauri::generate_handler![
-            alive, read_setup, save_setup, connect, leave_kiosk, shell_info, set_mode, launch, close_games, power
+            alive, read_setup, save_setup, connect, leave_kiosk, shell_info, set_mode, drag, launch, close_games, power
         ])
         .setup(|app| {
             let file = app.path().app_config_dir()?.join("setup.json");

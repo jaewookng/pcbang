@@ -29,6 +29,7 @@ class Club:
     def __init__(self, venue: Venue, db: sqlite3.Connection, now=lambda: int(time.time())):
         self.venue, self.db, self.now = venue, db, now
         self.online: set[int] = set()
+        self.hosts: set[int] = set()  # seats whose PC also runs this server
         self.dirty: set[int] = set()  # seats whose screens need a fresh snapshot
         self.alerts: list[dict] = []  # announced once at the counter, with a sound
         self.floor_changed = False
@@ -648,6 +649,7 @@ class Club:
         messages = self._all("SELECT * FROM messages WHERE session = ? ORDER BY id DESC LIMIT 30", s["id"]) if s else []
         return {
             "seat": seat,
+            "runs_server": seat in self.hosts,
             "session": self._session_view(s) if s else None,
             "orders": [self._order_view(o) for o in orders],
             "messages": [{k: m[k] for k in ("id", "at", "sender", "kind", "body")} for m in reversed(messages)],
@@ -668,6 +670,7 @@ class Club:
                     "id": n,
                     "online": n in self.online,
                     "can_wake": bool(n in known and known[n]["mac"]),
+                    "runs_server": n in self.hosts,
                     "session": self._session_view(live[n]) if n in live else None,
                     "unread": unread.get(n, []),
                 }

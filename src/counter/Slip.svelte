@@ -75,7 +75,8 @@
 
   async function power(action: 'restart' | 'shutdown') {
     if (!seat) return
-    if (s && !(await desk.ask(t(`${action}_sure`, { seat: seat.id }), t(`yes_${action}`)))) return
+    const doubt = seat.runs_server ? 'server_sure' : s ? (`${action}_sure` as const) : undefined
+    if (doubt && !(await desk.ask(t(doubt, { seat: seat.id }), t(`yes_${action}`)))) return
     await seatAct('power', { do: action })
   }
 
@@ -218,8 +219,11 @@
   }
   .close {
     align-self: flex-start;
+    display: grid;
+    place-items: center;
+    width: max(28px, var(--tap));
+    height: max(28px, var(--tap));
     margin: -4px -4px 0 auto;
-    padding: 4px;
     border-radius: 4px;
     color: var(--paper-ink-2);
   }
@@ -248,15 +252,18 @@
     gap: 4px;
   }
   .slip .field {
-    height: 40px;
+    height: max(40px, var(--tap));
     padding: 0 12px;
   }
   .found {
     width: 100%;
+    min-height: var(--tap);
     text-align: left;
   }
-  .found:hover {
-    background: var(--paper-2);
+  @media (hover: hover) {
+    .found:hover {
+      background: var(--paper-2);
+    }
   }
 
   .actions {
@@ -305,7 +312,7 @@
     gap: 4px;
   }
   form .field {
-    height: 40px;
+    height: max(40px, var(--tap));
     padding: 0 12px;
   }
 </style>

@@ -1,27 +1,11 @@
 <script lang="ts">
-  // Everything that waits for staff in one line, oldest first. Paper means money.
+  // The to-do list. Paper means money.
   import { X } from '@lucide/svelte'
   import { duration, money } from '../lib/format'
   import { pick, t } from '../lib/i18n.svelte'
   import { clock } from '../lib/line.svelte'
-  import type { FloorSeat, FloorView, Method, Order } from '../lib/types'
-  import { desk } from './desk.svelte'
-
-  let { floor }: { floor: FloorView } = $props()
-
-  type Task = { key: string; at: number; seat: number } & ({ order: Order } | { talk: FloorSeat['unread'] } | { due: number })
-  const tasks = $derived(
-    [
-      ...floor.orders
-        // A seat that is paying gets one ticket for everything, below.
-        .filter((o) => !(o.state === 'served' && floor.seats.find((s) => s.id === o.seat)?.session?.state === 'settling'))
-        .map((order): Task => ({ key: `o${order.id}`, at: order.created_at, seat: order.seat, order })),
-      ...floor.seats.filter((s) => s.unread.length).map((s): Task => ({ key: `m${s.id}`, at: s.unread[0]!.at, seat: s.id, talk: s.unread })),
-      ...floor.seats
-        .filter((s) => s.session?.state === 'settling')
-        .map((s): Task => ({ key: `s${s.id}`, at: s.session!.started_at + s.session!.used, seat: s.id, due: s.session!.due })),
-    ].sort((a, b) => a.at - b.at),
-  )
+  import type { Method, Order } from '../lib/types'
+  import { desk, type Task } from './desk.svelte'
 
   function ago(at: number) {
     const minutes = Math.floor((clock.now - at) / 60)
@@ -52,10 +36,10 @@
   </div>
 {/snippet}
 
-<h2>{t('to_do')}{#if tasks.length}<span>{tasks.length}</span>{/if}</h2>
-{#if !tasks.length}<p class="muted">{t('nothing_to_do')}</p>{/if}
+<h2>{t('to_do')}{#if desk.tasks.length}<span>{desk.tasks.length}</span>{/if}</h2>
+{#if !desk.tasks.length}<p class="muted">{t('nothing_to_do')}</p>{/if}
 <ol>
-  {#each tasks as task (task.key)}
+  {#each desk.tasks as task (task.key)}
     {#if 'order' in task}
       {const o = $derived(task.order)}
       <li class="slip">
@@ -128,6 +112,12 @@
     width: 100%;
     text-align: left;
   }
+  @media (pointer: coarse) {
+    .head {
+      margin: -8px 0;
+      padding: 8px 0;
+    }
+  }
   .head .sign {
     font-size: 28px;
   }
@@ -144,12 +134,17 @@
     position: absolute;
     top: 8px;
     right: 8px;
-    padding: 4px;
+    display: grid;
+    place-items: center;
+    width: max(24px, var(--tap));
+    height: max(24px, var(--tap));
     border-radius: 4px;
     color: var(--paper-ink-2);
   }
-  .cancel:hover {
-    color: var(--paper-stop);
+  @media (hover: hover) {
+    .cancel:hover {
+      color: var(--paper-stop);
+    }
   }
   .line {
     display: flex;
@@ -169,7 +164,7 @@
     white-space: nowrap;
   }
   .button {
-    min-height: 36px;
+    min-height: max(36px, var(--tap));
     padding: 0 12px;
   }
   .pay {

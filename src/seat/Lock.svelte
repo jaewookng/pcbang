@@ -24,7 +24,7 @@
     <p class="sign venue">{pick(venue.name)}</p>
     <div class="tools">
       <LanguageSwitch />
-      <StaffDoor idle={!view.session} />
+      <StaffDoor idle={!view.session && !view.runs_server} />
       <time class="sign">{timeOfDay(clock.now)}</time>
     </div>
   </header>

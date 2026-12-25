@@ -30,7 +30,7 @@ mod system {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
     use windows::Win32::UI::Accessibility::{FILTERKEYS, SKF_HOTKEYACTIVE, SKF_STICKYKEYSON, STICKYKEYS, TOGGLEKEYS};
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, GetAsyncKeyState, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_CONTROL, VK_ESCAPE};
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     type Area = (PhysicalPosition<i32>, PhysicalSize<u32>);
@@ -77,10 +77,11 @@ mod system {
         let timer = SetTimer(None, 0, 500, None);
         let _ = ready.send(GetCurrentThreadId());
 
+        let mut in_front = true;
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             if message.message == WM_TIMER && message.hwnd.is_invalid() {
-                stay_in_front(&window, HWND(hwnd as *mut c_void));
+                in_front = stay_in_front(&window, HWND(hwnd as *mut c_void), !in_front);
             }
             DispatchMessageW(&message);
         }
@@ -107,15 +108,25 @@ mod system {
         CallNextHookEx(None, code, wparam, lparam)
     }
 
-    /// A game, a launcher or a pop-up may have come to the front since the last look.
-    unsafe fn stay_in_front(window: &WebviewWindow, hwnd: HWND) {
+    /// A game, a launcher or a pop-up may have come to the front since the last look. Returns whether
+    /// the lock was still there. If it was not the last time either, `again` is set.
+    unsafe fn stay_in_front(window: &WebviewWindow, hwnd: HWND, again: bool) -> bool {
         let mut owner = 0;
         GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut owner));
-        if owner != GetCurrentProcessId() {
-            // Asynchronous, because the main thread may be waiting for this one.
-            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS);
-            let _ = window.set_focus();
+        if owner == GetCurrentProcessId() {
+            return true;
         }
+        if again {
+            // The Start menu and the overview of all windows make way for a key, not for a window.
+            // A swipe on a touchpad opens them too, and the keyboard hook does not hear of that.
+            for flags in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] {
+                keybd_event(VK_ESCAPE.0 as u8, 0, flags, 0);
+            }
+        }
+        // Asynchronous, because the main thread may be waiting for this one.
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS);
+        let _ = window.set_focus();
+        false
     }
 
     unsafe fn cover(instance: HINSTANCE, others: &[Area]) -> Vec<HWND> {

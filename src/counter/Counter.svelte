@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { LogOut, Search, Volume2, VolumeOff } from '@lucide/svelte'
+  import { ChevronLeft, LogOut, Search, Volume2, VolumeOff } from '@lucide/svelte'
   import { post } from '../lib/api'
   import { money, timeOfDay } from '../lib/format'
   import { pick, t } from '../lib/i18n.svelte'
   import LanguageSwitch from '../lib/LanguageSwitch.svelte'
   import { clock } from '../lib/line.svelte'
+  import { chime, sound } from '../lib/sound.svelte'
   import { desk } from './desk.svelte'
   import Floor from './Floor.svelte'
   import Members from './Members.svelte'
@@ -28,6 +29,13 @@
   const seats = $derived(desk.floor?.seats ?? [])
   const used = $derived(seats.filter((s) => s.session).length)
 
+  // On an iPad the slip lies on top of the to-do list. The way back lights up for whatever came in since.
+  const waiting = $derived(desk.tasks.map((task) => ('talk' in task ? `${task.key} ${task.talk.length}` : task.key)))
+  let seen: string[] = []
+  $effect(() => {
+    if (!desk.seat) seen = waiting
+  })
+  const news = $derived(!!desk.seat && waiting.some((key) => !seen.includes(key)))
   $effect(() => {
     if (desk.question) dialog?.showModal()
     else dialog?.close()
@@ -69,7 +77,7 @@
 {#if desk.line.status === 'refused'}
   <SignIn done={() => desk.line.open()} />
 {:else if desk.venue && desk.floor}
-  <div class="counter">
+  <div class={['counter', { picked: desk.seat }]}>
     <header>
       <h1 class="sign">{pick(desk.venue.name)}</h1>
       <nav>
@@ -98,9 +106,12 @@
     </header>
 
     {#if tab === 'floor'}
-      <aside class="scroll"><Slip /></aside>
+      <aside class="scroll seat">
+        <button class={['back', { news }]} onclick={() => (desk.selected = undefined)}><ChevronLeft size={18} />{t('to_do')}<span>{desk.tasks.length || ''}</span></button>
+        <Slip />
+      </aside>
       <main><Floor venue={desk.venue} {seats} /></main>
-      <aside class="scroll rail"><Rail floor={desk.floor} /></aside>
+      <aside class="scroll rail"><Rail /></aside>
     {:else}
       <main class="page scroll">
         {#if tab === 'members'}<Members />
@@ -126,16 +137,18 @@
   <p class="toast lost" role="alert">{t('no_connection_long')}</p>
 {:else if desk.toast}
   <p class="toast" role="status">{desk.toast}</p>
+{:else if desk.venue && desk.sound && !sound.ready}
+  <button class="toast silent" onclick={chime}><Volume2 size={18} />{t('start_sound')}</button>
 {/if}
 
 <style>
   .counter {
     display: grid;
-    grid-template: 64px minmax(0, 1fr) / 336px minmax(0, 1fr) 320px;
+    grid-template: 'top top top' 64px 'seat floor rail' minmax(0, 1fr) / 336px minmax(0, 1fr) 320px;
     height: 100%;
   }
   header {
-    grid-column: 1 / -1;
+    grid-area: top;
     display: flex;
     align-items: center;
     gap: 24px;
@@ -154,14 +167,11 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 36px;
+    height: max(36px, var(--tap));
     padding: 0 12px;
     border-radius: 8px;
     color: var(--ink-2);
     font-weight: 500;
-  }
-  nav button:hover {
-    color: var(--ink);
   }
   nav [aria-current] {
     background: var(--raised);
@@ -174,7 +184,7 @@
     width: 208px;
   }
   form .field {
-    height: 36px;
+    height: max(36px, var(--tap));
     padding: 0 40px 0 36px;
   }
   form :global(svg) {
@@ -185,6 +195,11 @@
   form kbd {
     position: absolute;
     right: 8px;
+  }
+  @media (pointer: coarse) {
+    form .field {
+      padding-right: 8px;
+    }
   }
   dl {
     display: flex;
@@ -215,30 +230,59 @@
   .icon {
     display: grid;
     place-items: center;
-    width: 32px;
-    height: 32px;
+    width: max(32px, var(--tap));
+    height: max(32px, var(--tap));
     border-radius: 6px;
     color: var(--ink-2);
   }
-  .icon:hover {
-    color: var(--ink);
+  @media (hover: hover) {
+    nav button:hover,
+    .icon:hover {
+      color: var(--ink);
+    }
   }
 
   aside {
     padding: 16px;
+  }
+  .seat {
+    grid-area: seat;
     border-right: 1px solid var(--line);
   }
   .rail {
-    border-right: 0;
+    grid-area: rail;
     border-left: 1px solid var(--line);
   }
   main {
+    grid-area: floor;
     min-width: 0;
     min-height: 0;
   }
   .page {
-    grid-column: 1 / -1;
+    grid-area: 2 / 1 / -1 / -1;
     padding: 32px;
+  }
+  .back {
+    display: none;
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    margin-bottom: 12px;
+    padding: 0 12px 0 8px;
+    border-radius: 8px;
+    background: var(--raised);
+    font-weight: 500;
+  }
+  .back span {
+    margin-left: auto;
+  }
+  .news {
+    background: var(--signal);
+    color: var(--signal-ink);
   }
 
   dialog {
@@ -277,6 +321,14 @@
     background: var(--stop);
     color: #1b0a0b;
   }
+  .silent {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    background: var(--signal);
+    white-space: nowrap;
+  }
 
   @media (max-width: 1500px) {
     .counter {
@@ -288,6 +340,85 @@
     }
     nav .keycap,
     dl div:nth-child(2) {
+      display: none;
+    }
+  }
+
+  /* Most iPads. Beside the floor there is room for one column: the to-do list, or the slip of the
+     seat that was picked. Held upright, both fit below the floor. */
+  @media (max-width: 1339px) {
+    .counter {
+      grid-template: 'top top' 64px 'floor side' minmax(0, 1fr) / minmax(0, 1fr) 320px;
+    }
+    .seat,
+    .rail {
+      grid-area: side;
+      border: 0 solid var(--line);
+      border-left-width: 1px;
+    }
+    .picked .rail,
+    .counter:not(.picked) .seat {
+      display: none;
+    }
+    .back {
+      display: flex;
+    }
+    form {
+      width: 160px;
+    }
+    .tools time {
+      display: none; /* an iPad shows the time above the page */
+    }
+    .page {
+      padding: 24px;
+    }
+  }
+  @media (max-width: 1339px) and (orientation: portrait) {
+    .counter {
+      grid-template: 'top top' auto 'floor floor' minmax(0, 1fr) 'seat rail' minmax(0, 1fr) / 1fr 1fr;
+    }
+    header {
+      display: grid;
+      grid-template: 'name totals tools' auto 'tabs tabs find' auto / auto 1fr auto;
+      gap: 4px 16px;
+      padding: 8px 16px;
+    }
+    h1 {
+      grid-area: name;
+    }
+    nav {
+      grid-area: tabs;
+      margin-left: -12px;
+    }
+    form {
+      grid-area: find;
+      justify-self: end;
+      width: 208px;
+    }
+    dl {
+      grid-area: totals;
+    }
+    dl div:nth-child(2) {
+      display: flex;
+    }
+    .tools {
+      grid-area: tools;
+      justify-self: end;
+      margin-right: -13px;
+    }
+    .seat,
+    .counter .rail,
+    .counter:not(.picked) .seat {
+      display: block;
+      border-width: 1px 0 0;
+    }
+    .seat {
+      grid-area: seat;
+    }
+    .rail {
+      grid-area: rail;
+    }
+    .back {
       display: none;
     }
   }

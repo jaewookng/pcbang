@@ -45,6 +45,12 @@
 
   --sign: 'Do Hyeon', 'Pretendard', 'Malgun Gothic', sans-serif;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --tap: 0px; /* the least size of anything to press */
+}
+@media (pointer: coarse) {
+  :root {
+    --tap: 44px;
+  }
 }
 
 *,
@@ -59,6 +65,10 @@ body,
   height: 100%;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
 body {
   margin: 0;
   background: var(--floor);
@@ -68,8 +78,14 @@ body {
   word-break: keep-all;
   overflow-wrap: anywhere;
   -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
   user-select: none;
   overflow: hidden;
+  /* An iPad would zoom on a double tap, bounce at the edges and offer to copy or share. */
+  touch-action: manipulation;
+  overscroll-behavior: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: rgb(237 237 237 / 0.12);
 }
 
 h1,
@@ -126,7 +142,7 @@ svg.lucide {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 40px;
+  min-height: max(40px, var(--tap));
   padding: 0 16px;
   border-radius: 8px;
   background: var(--raised);
@@ -134,9 +150,6 @@ svg.lucide {
   font-weight: 500;
   white-space: nowrap;
   transition: background-color 140ms var(--ease), transform 140ms var(--ease);
-}
-.button:hover:not(:disabled) {
-  background: var(--raised-2);
 }
 .button:active:not(:disabled) {
   transform: scale(0.98);
@@ -147,9 +160,6 @@ svg.lucide {
 .button.main {
   background: var(--ink);
   color: var(--signal-ink);
-}
-.button.main:hover:not(:disabled) {
-  background: #fff;
 }
 .button.big {
   min-height: 56px;
@@ -164,8 +174,14 @@ svg.lucide {
   border: 1px solid var(--line-2);
   border-radius: 8px;
   background: var(--wall);
+  -webkit-user-select: text;
   user-select: text;
   transition: border-color 140ms var(--ease);
+}
+@media (pointer: coarse) {
+  .field {
+    font-size: 16px; /* an iPad zooms in on anything smaller */
+  }
 }
 .field::placeholder {
   color: var(--ink-3);
@@ -179,6 +195,15 @@ svg.lucide {
   color: var(--stop);
 }
 
+/* Most lines are back before anyone has to know. */
+.toast.lost {
+  animation: late 0s 1.5s backwards;
+}
+@keyframes late {
+  from {
+    visibility: hidden;
+  }
+}
 /* The slip: a ruled paper form. Money, and only money, is on paper. */
 .slip {
   background: var(--paper);
@@ -189,15 +214,9 @@ svg.lucide {
   background: var(--paper-2);
   color: var(--paper-ink);
 }
-.slip .button:hover:not(:disabled) {
-  background: #dfd8c6;
-}
 .slip .button.main {
   background: var(--paper-ink);
   color: var(--paper);
-}
-.slip .button.main:hover:not(:disabled) {
-  background: #38342d;
 }
 .slip .field {
   background: #fbf9f3;
@@ -240,12 +259,33 @@ svg.lucide {
   color: var(--ink-2);
 }
 
+/* Only where there is a mouse. After a tap, hover would stick to whatever was tapped last. */
+@media (hover: hover) {
+  .button:hover:not(:disabled) {
+    background: var(--raised-2);
+  }
+  .button.main:hover:not(:disabled) {
+    background: #fff;
+  }
+  .slip .button:hover:not(:disabled) {
+    background: #dfd8c6;
+  }
+  .slip .button.main:hover:not(:disabled) {
+    background: #38342d;
+  }
+}
+
 .keycap {
   padding: 0 6px;
   border: 1px solid var(--line-2);
   border-radius: 4px;
   color: var(--ink-3);
   font: 500 12px/18px 'Pretendard', sans-serif;
+}
+@media (pointer: coarse) {
+  .keycap {
+    display: none;
+  }
 }
 
 .scroll {

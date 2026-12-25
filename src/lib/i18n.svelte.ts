@@ -122,6 +122,7 @@ const words = {
   today: ['Today', '오늘 매출'],
   sound_on: ['Sound on', '소리 켜짐'],
   sound_off: ['Sound off', '소리 꺼짐'],
+  start_sound: ['Tap here to hear orders and calls', '여기를 누르면 주문과 호출을 소리로 알려 드립니다'],
   find: ['Seat or name', '자리 또는 이름'],
   pick_a_seat: ['Pick a seat', '자리를 선택하세요'],
   pick_a_seat_hint: ['Its slip shows up here: who is playing, what they owe and what you can do', '이용 정보와 받을 금액, 할 수 있는 작업이 여기에 표시됩니다'],
@@ -165,6 +166,7 @@ const words = {
   pair_code_is: ['Type this code on the seat PC. It works for 15 minutes and for more than one PC', '손님 PC에 입력하세요. 15분 동안 여러 PC에 쓸 수 있습니다'],
   restart_sure: ['Restart the PC at seat {seat}? Unsaved play is lost', '{seat}번 PC를 다시 시작할까요? 진행 중인 게임이 종료됩니다'],
   shutdown_sure: ['Turn off the PC at seat {seat}? Unsaved play is lost', '{seat}번 PC를 끌까요? 진행 중인 게임이 종료됩니다'],
+  server_sure: ['The PC at seat {seat} also runs the server. Every screen stops until it is back', '{seat}번 PC에서 서버도 실행 중입니다. 다시 켜질 때까지 모든 화면이 멈춥니다'],
   yes_restart: ['Restart', '다시 시작'],
   yes_shutdown: ['Turn off', '끄기'],
 

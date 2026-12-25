@@ -3,10 +3,13 @@ import { useCurrency } from '../lib/format'
 import { t, useVenueLanguage, type Key } from '../lib/i18n.svelte'
 import { Line } from '../lib/line.svelte'
 import { explain } from '../lib/problem'
-import { chime, say } from '../lib/sound'
+import { chime, say } from '../lib/sound.svelte'
 import type { Alert, FloorSeat, FloorView, Order, Venue } from '../lib/types'
 
 type Question = { text: string; yes: string; no: string; answer: (yes: boolean) => void }
+
+/** Something that waits for staff. */
+export type Task = { key: string; at: number; seat: number } & ({ order: Order } | { talk: FloorSeat['unread'] } | { due: number })
 
 /** What the counter knows and has open. There is one counter per window, so there is one desk. */
 class Desk {
@@ -32,6 +35,19 @@ class Desk {
   })
 
   seat = $derived(this.floor?.seats.find((s) => s.id === this.selected))
+
+  /** Everything that waits for staff in one line, oldest first. */
+  tasks = $derived.by((): Task[] => {
+    if (!this.floor) return []
+    const { orders, seats } = this.floor
+    const settling = seats.filter((s) => s.session?.state === 'settling')
+    return [
+      // A seat that is paying gets one ticket for everything, below.
+      ...orders.filter((o) => !(o.state === 'served' && settling.some((s) => s.id === o.seat))).map((order) => ({ key: `o${order.id}`, at: order.created_at, seat: order.seat, order })),
+      ...seats.filter((s) => s.unread.length).map((s) => ({ key: `m${s.id}`, at: s.unread[0]!.at, seat: s.id, talk: s.unread })),
+      ...settling.map((s) => ({ key: `s${s.id}`, at: s.session!.started_at + s.session!.used, seat: s.id, due: s.session!.due })),
+    ].sort((a, b) => a.at - b.at)
+  })
 
   #announce(alert: Alert) {
     if (!this.sound) return

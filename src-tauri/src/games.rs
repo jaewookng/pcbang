@@ -8,7 +8,7 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 struct Game {
     id: String,
-    /// May contain variables such as `%LOCALAPPDATA%`.
+    /// May contain variables such as `%LOCALAPPDATA%`, and so may the arguments.
     path: String,
     /// Written as in the target line of a Windows shortcut.
     #[serde(default)]
@@ -39,7 +39,7 @@ impl Games {
     }
 
     pub fn installed(&self) -> Vec<String> {
-        self.list.iter().filter(|g| expand(&g.path).is_file()).map(|g| g.id.clone()).collect()
+        self.list.iter().filter(|g| Path::new(&expand(&g.path)).is_file()).map(|g| g.id.clone()).collect()
     }
 
     pub fn launch(&mut self, id: &str) -> Result<(), &'static str> {
@@ -47,7 +47,7 @@ impl Games {
         if self.running.is_none() {
             self.running = Some(job::Job::new().ok_or("launch_failed")?);
         }
-        let started = self.running.as_ref().is_some_and(|job| job.start(&expand(&game.path), &game.args));
+        let started = self.running.as_ref().is_some_and(|job| job.start(Path::new(&expand(&game.path)), &expand(&game.args)));
         started.then_some(()).ok_or("launch_failed")
     }
 
@@ -58,8 +58,8 @@ impl Games {
 }
 
 /// Fills in `%NAME%` from the environment. Unknown names stay as they are.
-fn expand(path: &str) -> PathBuf {
-    let mut parts = path.split('%');
+fn expand(text: &str) -> String {
+    let mut parts = text.split('%');
     let mut out = parts.next().unwrap_or_default().to_owned();
     while let Some(name) = parts.next() {
         match (std::env::var(name), parts.next()) {
@@ -68,7 +68,7 @@ fn expand(path: &str) -> PathBuf {
             (_, None) => out += &format!("%{name}"),
         }
     }
-    Path::new(&out).to_path_buf()
+    out
 }
 
 #[cfg(windows)]
@@ -83,7 +83,7 @@ mod job {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY, SW_SHOWNORMAL};
 
     /// A Windows job: a program started in it takes its children in too, and closing the job ends
     /// them all. That also holds if this app is killed, so killing it does not buy free play.
@@ -121,6 +121,8 @@ mod job {
             };
             // SAFETY: the strings outlive the call, and the process handle is closed exactly once.
             unsafe {
+                // The game's window comes later, perhaps from another program. It gets the keyboard then.
+                let _ = AllowSetForegroundWindow(ASFW_ANY);
                 let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
                 let started = ShellExecuteExW(&mut info).is_ok();
                 if com.is_ok() {
@@ -179,12 +181,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn variables_in_paths() {
+    fn variables() {
         std::env::set_var("PCBANG_TEST", "/games");
-        assert_eq!(expand("%PCBANG_TEST%/lol.exe"), PathBuf::from("/games/lol.exe"));
-        assert_eq!(expand("C:/plain/path.exe"), PathBuf::from("C:/plain/path.exe"));
-        assert_eq!(expand("%PCBANG_NOPE%/x"), PathBuf::from("%PCBANG_NOPE%/x"));
-        assert_eq!(expand("50%"), PathBuf::from("50%"));
+        assert_eq!(expand("%PCBANG_TEST%/lol.exe"), "/games/lol.exe");
+        assert_eq!(expand("--in=\"%PCBANG_TEST%/a b\" -x"), "--in=\"/games/a b\" -x");
+        assert_eq!(expand("C:/plain/path.exe"), "C:/plain/path.exe");
+        assert_eq!(expand("%PCBANG_NOPE%/x"), "%PCBANG_NOPE%/x");
+        assert_eq!(expand("a%20b%20c 50%"), "a%20b%20c 50%");
     }
 
     #[test]

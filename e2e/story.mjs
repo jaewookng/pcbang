@@ -1,12 +1,13 @@
 // One evening through the real screens and the real server: pairing, joining, paying, eating, leaving.
 // Run it with `npm run story` after `npm run build`. It needs the server's .venv and Chrome, or Edge
-// on Windows, which is the engine the Windows app uses too.
+// on Windows, which is the engine the Windows app uses too. The counter is an iPad, with Safari's
+// engine if `npx playwright-core install webkit` has fetched it, or else with the same as the seats.
 import { spawn } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import assert from 'node:assert/strict'
-import { chromium } from 'playwright-core'
+import { chromium, webkit } from 'playwright-core'
 
 const windows = process.platform === 'win32'
 const folder = join(import.meta.dirname, '..', 'server')
@@ -30,17 +31,17 @@ async function until(what, test) {
   throw new Error(`timed out: ${what}\n${log}`)
 }
 
-let browser
+let browser, safari
 const problems = []
 
 /** Every screen gets a browser profile of its own, as if it were another PC. */
-async function open(path, width, height) {
-  const context = await browser.newContext({ viewport: { width, height }, locale: 'en-US' })
+async function open(path, options) {
+  const context = await (options.hasTouch ? safari : browser).newContext({ locale: 'en-US', ...options })
   const page = await context.newPage()
   page.setDefaultTimeout(8000)
   page.on('pageerror', (e) => problems.push(`${path}: ${e.stack}`))
   page.on('console', (m) => m.type() === 'error' && !/status of 4\d\d|ERR_CONNECTION_REFUSED|WebSocket/.test(m.text()) && problems.push(`${path}: ${m.text()}`))
-  await page.goto(base + path)
+  await page.goto((options.hasTouch ? `http://127.0.0.1:${port}` : base) + path)
   return page
 }
 const step = (name) => console.log(`  ${name}`)
@@ -52,11 +53,15 @@ try {
   const password = (await until('password', () => log.match(/password is\s+(\S+)/)))[1]
   await until('server', () => fetch(`http://127.0.0.1:${port}/api/ping`).then((r) => r.ok, () => false))
   browser = await chromium.launch({ channel: windows ? 'msedge' : 'chrome', args: ['--host-resolver-rules=MAP counter.test 127.0.0.1'] })
+  safari = existsSync(webkit.executablePath()) ? await webkit.launch() : browser
+  console.log(`  the counter runs in ${safari.browserType().name()} ${safari.version()}, the seats in ${browser.version()}`)
 
-  const counter = await open('/counter', 1600, 900)
+  const counter = await open('/counter', { viewport: { width: 1180, height: 796 }, hasTouch: true, isMobile: true })
   const tile = (n) => counter.locator(`.tile[aria-label="Seat ${n}"]`)
-  const slip = counter.locator('aside').first()
+  const slip = counter.locator('.seat')
   const rail = counter.locator('.rail')
+  const back = counter.locator('.back') // to the list, which is behind the slip of the seat that was picked
+  const tab = (name) => counter.locator('nav').getByRole('button', { name })
   await counter.fill('input[type=password]', 'wrong')
   await counter.keyboard.press('Enter')
   await counter.getByText('Wrong password').waitFor()
@@ -65,12 +70,12 @@ try {
   await tile(3).waitFor()
   step('counter: wrong password refused, first-start password accepted')
 
-  await tile(3).click()
+  await tile(3).tap()
   await slip.getByText('PC off').waitFor()
-  await slip.getByRole('button', { name: 'Pair PC' }).click()
+  await slip.getByRole('button', { name: 'Pair PC' }).tap()
   const code = (await slip.locator('.code').textContent()).trim()
   const seat = async (n) => {
-    const p = await open('/seat', 1366, 768)
+    const p = await open('/seat', { viewport: { width: 1366, height: 768 } })
     await p.getByPlaceholder('Seat number').fill(String(n))
     await p.getByPlaceholder('Code').fill(code)
     await p.getByRole('button', { name: 'Pair' }).click()
@@ -91,10 +96,11 @@ try {
   await three.getByRole('radio', { name: 'Cash' }).click()
   await three.getByRole('button', { name: 'Ask the counter' }).click()
   await three.getByText('Staff are on the way').waitFor()
+  await counter.locator('.back.news').tap()
   await rail.getByText('3 h of play').waitFor()
   await rail.getByText('Mina').waitFor()
   await new Promise((r) => setTimeout(r, 990 - (Date.now() % 1000))) // as a second turns, a clock that lags shows 3:00:01
-  await rail.getByRole('button', { name: 'Cash' }).click()
+  await rail.getByRole('button', { name: 'Cash' }).tap()
   await three.locator('.signs .board').first().waitFor()
   assert.match(await three.locator('.time .digits').getAttribute('aria-label'), /^(3:00:00|2:59:\d\d)$/)
   step('joined, bought 3 h, PC opened once staff took the cash')
@@ -121,11 +127,11 @@ try {
   await three.getByText('Received').waitFor()
   await rail.getByText('Cash ₩10,000, bring ₩1,500').waitFor()
   await rail.getByText('No green onion').waitFor()
-  await rail.getByRole('button', { name: 'Start making' }).click()
+  await rail.getByRole('button', { name: 'Start making' }).tap()
   await three.getByText('Being made').first().waitFor()
-  await rail.getByRole('button', { name: 'Served' }).click()
+  await rail.getByRole('button', { name: 'Served' }).tap()
   await three.getByText('Served').waitFor()
-  await rail.getByRole('button', { name: 'Cash' }).click()
+  await rail.getByRole('button', { name: 'Cash' }).tap()
   await rail.getByText('Orders, calls and messages').waitFor()
   step('ramen ordered, made, served and paid')
 
@@ -133,11 +139,12 @@ try {
   await three.getByPlaceholder('Message').fill('My headset is broken')
   await three.keyboard.press('Enter')
   await rail.getByText('My headset is broken').waitFor()
-  await rail.getByRole('button', { name: 'Reply' }).click()
+  await rail.getByRole('button', { name: 'Reply' }).tap()
   await slip.getByPlaceholder('Message').fill('Bringing a new one')
   await counter.keyboard.press('Enter')
   await three.locator('.list').getByText('Bringing a new one').waitFor()
   await three.locator('.toast').getByText('Bringing a new one').waitFor()
+  await back.tap()
   await rail.getByText('Orders, calls and messages').waitFor()
   step('message answered')
 
@@ -151,19 +158,19 @@ try {
   await three.locator('.signs .board').first().waitFor()
   step('stepped away and came back')
 
-  await tile(3).click()
-  await slip.getByRole('button', { name: 'Pause clock' }).click()
+  await tile(3).tap()
+  await slip.getByRole('button', { name: 'Pause clock' }).tap()
   await three.getByText('The clock is stopped').waitFor()
-  await slip.getByRole('button', { name: 'Resume clock' }).click()
+  await slip.getByRole('button', { name: 'Resume clock' }).tap()
   await three.getByText('Until').waitFor()
-  await slip.getByRole('button', { name: 'Move' }).click()
-  await tile(5).click()
+  await slip.getByRole('button', { name: 'Move' }).tap()
+  await tile(5).tap()
   await five.locator('.signs .board').first().waitFor()
   await three.getByText('This seat is free').waitFor()
   step('paused, resumed, moved from 3 to 5')
 
-  await counter.keyboard.press('F4')
-  await counter.getByRole('switch', { name: /Fries/ }).click()
+  await tab('Menu').tap()
+  await counter.getByRole('switch', { name: /Fries/ }).tap()
   await five.getByRole('button', { name: 'Order food' }).click()
   await five.locator('.out', { hasText: 'Fries' }).getByText('Sold out').waitFor()
   step('sold out at the counter, struck through at the seat')
@@ -185,25 +192,26 @@ try {
   await three.getByText('This seat is free').waitFor()
   step('time kept on the account, signed in again, moved by themselves')
 
-  await counter.keyboard.press('F1')
-  await tile(3).click()
-  await slip.getByRole('button', { name: /Pay later/ }).click()
+  await tab('Floor').tap()
+  await tile(3).tap()
+  await slip.getByRole('button', { name: /Pay later/ }).tap()
   await three.getByText('Time played').waitFor()
   await slip.getByText('Take payment and end').waitFor()
   await three.getByRole('button', { name: 'End session' }).first().click()
   await three.locator('main').getByRole('button', { name: 'End session' }).click()
   await three.getByText('Please pay at the counter').waitFor()
-  await rail.getByRole('button', { name: 'Card' }).click()
+  await back.tap()
+  await rail.getByRole('button', { name: 'Card' }).tap()
   await three.getByText('This seat is free').waitFor()
   step('postpaid guest left and paid')
 
-  await tile(3).click()
-  await slip.getByRole('button', { name: /1 h/ }).click()
-  await slip.getByRole('button', { name: 'Card' }).click()
+  await tile(3).tap()
+  await slip.getByRole('button', { name: /1 h/ }).tap()
+  await slip.getByRole('button', { name: 'Card' }).tap()
   const ticket = (await slip.getByText(/Guest \d{6}/).textContent()).match(/\d{6}/)[0]
   await three.getByText(`Ticket ${ticket}`).waitFor()
-  await slip.getByRole('button', { name: 'End session' }).click()
-  await counter.locator('dialog').getByRole('button', { name: 'End session' }).click()
+  await slip.getByRole('button', { name: 'End session' }).tap()
+  await counter.locator('dialog').getByRole('button', { name: 'End session' }).tap()
   await three.getByText('This seat is free').waitFor()
   await three.getByRole('tab', { name: 'Guest' }).click()
   await three.getByPlaceholder('Ticket number').fill(ticket)
@@ -211,24 +219,38 @@ try {
   await three.getByText(`Ticket ${ticket}`).waitFor()
   step('guest ended early and came back with the ticket')
 
-  await counter.keyboard.press('F2')
+  await tab('Members').tap()
   await counter.getByPlaceholder('Name or ID').fill('min')
-  await counter.locator('tbody tr', { hasText: 'Mina' }).click()
+  await counter.locator('tbody tr', { hasText: 'Mina' }).tap()
   await counter.getByPlaceholder('At least 6 characters').fill('newpass1')
-  await counter.getByRole('button', { name: 'Save' }).click()
+  await counter.getByRole('button', { name: 'Save' }).tap()
   await counter.getByText('Saved').waitFor()
-  await counter.locator('.slip').getByRole('button', { name: /1 h/ }).click()
-  await counter.locator('.slip').getByRole('button', { name: 'Free time' }).click()
+  await counter.locator('.slip').getByRole('button', { name: /1 h/ }).tap()
+  await counter.locator('.slip').getByRole('button', { name: 'Free time' }).tap()
   await counter.locator('.slip .total').getByText('3 h 5').waitFor()
   step('password changed, free hour given')
 
-  await counter.keyboard.press('F6')
+  await tab('Sales').tap()
   // 4,000 time + 8,500 food + 1,000 postpaid + 1,500 guest
   await counter.locator('.slip .sum').getByText('₩15,000').waitFor()
-  await counter.locator('tbody tr', { hasText: 'Food' }).getByRole('button', { name: 'Void' }).click()
-  await counter.locator('dialog').getByRole('button', { name: 'Void' }).click()
+  await counter.locator('tbody tr', { hasText: 'Food' }).getByRole('button', { name: 'Void' }).tap()
+  await counter.locator('dialog').getByRole('button', { name: 'Void' }).tap()
   await counter.locator('.slip .sum').getByText('₩6,500').waitFor()
   step('sales add up, and a void takes the money back out')
+
+  await counter.reload()
+  await counter.getByRole('button', { name: 'Tap here to hear' }).tap()
+  await counter.locator('.silent').waitFor({ state: 'detached' })
+  await tile(3).tap()
+  await slip.getByText('Sell time').waitFor()
+  assert.equal(await rail.isVisible(), false)
+  for (const [width, height] of [[820, 1156], [1600, 900]]) {
+    await counter.setViewportSize({ width, height })
+    await rail.waitFor()
+    assert.ok((await slip.isVisible()) && !(await back.isVisible()))
+    assert.ok(await counter.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width} wide`)
+  }
+  step('opened again, still signed in: one tap for sound. Held upright, slip and list are both there')
 
   await three.getByRole('button', { name: '한국어' }).click()
   await three.getByRole('button', { name: '먹거리 주문' }).waitFor()
@@ -241,10 +263,11 @@ try {
   problems.unshift(e.stack)
   const shots = join(import.meta.dirname, 'failed')
   mkdirSync(shots, { recursive: true })
-  const pages = browser?.contexts().flatMap((c) => c.pages()) ?? []
+  const pages = [...new Set([safari, browser])].flatMap((b) => b?.contexts() ?? []).flatMap((c) => c.pages())
   for (const [i, page] of pages.entries()) await page.screenshot({ path: join(shots, `${i}.png`) }).catch(() => {})
 }
 server.kill()
 await browser?.close()
+if (safari !== browser) await safari?.close()
 for (const p of problems) console.log(process.env.GITHUB_ACTIONS ? annotation(p) : p)
 process.exit(problems.length ? 1 : 0)

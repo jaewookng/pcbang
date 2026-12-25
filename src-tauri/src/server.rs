@@ -11,8 +11,11 @@ pub fn answers(address: &str) -> bool {
 }
 
 fn ask(address: &str) -> io::Result<String> {
-    let target = address.to_socket_addrs()?.next().ok_or(io::ErrorKind::NotFound)?;
-    let mut stream = TcpStream::connect_timeout(&target, PATIENCE)?;
+    // A name can stand for several addresses, and Windows lists the IPv6 one first, even for
+    // `localhost`. The server listens on IPv4.
+    let mut targets: Vec<_> = address.to_socket_addrs()?.collect();
+    targets.sort_by_key(|target| target.is_ipv6());
+    let mut stream = targets.iter().find_map(|target| TcpStream::connect_timeout(target, PATIENCE).ok()).ok_or(io::ErrorKind::NotConnected)?;
     stream.set_read_timeout(Some(PATIENCE))?;
     // In one piece: `write!` straight into the stream would send a packet for every part.
     stream.write_all(format!("GET /api/ping HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n").as_bytes())?;
@@ -90,5 +93,10 @@ mod tests {
         assert!(!answers(&serve("")));
         assert!(!answers("127.0.0.1:1"));
         assert!(!answers("no-port"));
+    }
+
+    #[test]
+    fn a_server_on_this_pc_is_found_by_name() {
+        assert!(answers(&serve("HTTP/1.1 200 OK\r\n\r\n{\"app\":\"pcbang\"}").replace("127.0.0.1", "localhost")));
     }
 }

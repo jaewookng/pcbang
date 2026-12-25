@@ -6,6 +6,7 @@
   import { desk } from './desk.svelte'
   import SellTime from './SellTime.svelte'
 
+  const hasKeyboard = matchMedia('(pointer: fine)').matches // on an iPad, focus would call up its keyboard
   let query = $state('')
   let members = $state.raw<Member[]>([])
   let chosen = $state<number | 'new'>()
@@ -61,12 +62,12 @@
     <header>
       <h1 class="sign">{t('members')}</h1>
       <!-- svelte-ignore a11y_autofocus -->
-      <input class="field" autofocus bind:value={query} placeholder={t('find_member')} aria-label={t('find_member')} autocomplete="off" spellcheck="false" />
+      <input class="field" autofocus={hasKeyboard} bind:value={query} placeholder={t('find_member')} aria-label={t('find_member')} autocomplete="off" spellcheck="false" />
       <button class="button" onclick={() => choose('new')}>{t('add_member')}</button>
     </header>
     <table>
       <thead>
-        <tr><th>{t('name')}</th><th>{t('id')}</th><th class="number">{t('left')}</th><th class="number">{t('seat')}</th><th class="number">{t('member_since')}</th></tr>
+        <tr><th>{t('name')}</th><th>{t('id')}</th><th class="number">{t('left')}</th><th class="number">{t('seat')}</th><th class="number since">{t('member_since')}</th></tr>
       </thead>
       <tbody>
         {#each members as m (m.id)}
@@ -75,7 +76,7 @@
             <td class="muted">{m.login}</td>
             <td class="number">{duration(Math.floor(m.left / 60))}</td>
             <td class="number">{m.seat ?? ''}</td>
-            <td class="number muted">{dateOf(m.since)}</td>
+            <td class="number muted since">{dateOf(m.since)}</td>
           </tr>
         {/each}
       </tbody>
@@ -131,7 +132,7 @@
   }
   header .field {
     width: 240px;
-    height: 40px;
+    height: max(40px, var(--tap));
   }
   table {
     width: 100%;
@@ -158,8 +159,10 @@
   tbody tr {
     cursor: pointer;
   }
-  tbody tr:hover td {
-    background: var(--wall);
+  @media (hover: hover) {
+    tbody tr:hover td {
+      background: var(--wall);
+    }
   }
   tbody tr[aria-selected='true'] td {
     background: var(--raised);
@@ -182,10 +185,36 @@
     gap: 8px;
   }
   .slip .field {
-    height: 40px;
+    height: max(40px, var(--tap));
     padding: 0 12px;
   }
   .inline {
     grid-template-columns: 1fr auto;
+  }
+
+  @media (max-width: 1339px) {
+    .members {
+      grid-template-columns: minmax(0, 1fr) 320px;
+      gap: 24px;
+    }
+  }
+  @media (max-width: 1339px) and (orientation: portrait) {
+    header {
+      flex-wrap: wrap;
+    }
+    h1 {
+      width: 100%;
+    }
+    header .field {
+      flex: 1;
+      width: 0;
+    }
+    .since {
+      display: none;
+    }
+    th,
+    td {
+      padding: 0 8px;
+    }
   }
 </style>

@@ -129,7 +129,7 @@ def test_an_evening_end_to_end(counter, pair, club, clock):
     seat = pair(3)
     with counter.websocket_connect("/ws/counter") as floor, seat.websocket_connect("/ws/seat") as screen:
         assert next_of(screen, "venue")["name"]["en"] == "Test"
-        assert next_of(screen, "seat") == {"seat": 3, "session": None, "orders": [], "messages": []}
+        assert next_of(screen, "seat") == {"seat": 3, "runs_server": False, "session": None, "orders": [], "messages": []}
         assert seat.post("/api/seat/join", json={"login": "Mina", "password": "ramen123", "name": "Mina"}).status_code == 200
         no_time = seat.post("/api/seat/sign-in", json={"login": "mina", "password": "ramen123"})
         assert (no_time.status_code, no_time.json()) == (409, {"error": "no_time"})
@@ -175,6 +175,14 @@ def test_commands_reach_only_their_seat(counter, pair):
         assert next_of(a, "command") == "restart"
         assert two.post("/api/seat/call").status_code == 200
         assert b.receive_json()["type"] == "seat"  # and no command before it
+
+
+def test_the_seat_on_the_server_pc_is_marked(app, counter, pair):
+    here = TestClient(app, client=("testserver", 50000), cookies=pair(2).cookies)
+    with pair(1).websocket_connect("/ws/seat") as one, here.websocket_connect("/ws/seat") as two:
+        assert [next_of(ws, "seat")["runs_server"] for ws in (one, two)] == [False, True]
+        with counter.websocket_connect("/ws/counter") as floor:
+            assert [s["id"] for s in next_of(floor, "floor")["seats"] if s["runs_server"]] == [2]
 
 
 def test_sold_out_reaches_the_seats(counter, pair):
