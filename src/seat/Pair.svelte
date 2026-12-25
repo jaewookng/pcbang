@@ -3,7 +3,6 @@
   import { t } from '../lib/i18n.svelte'
   import LanguageSwitch from '../lib/LanguageSwitch.svelte'
   import { explain } from '../lib/problem'
-  import StaffDoor from './StaffDoor.svelte'
 
   let { paired }: { paired: () => void } = $props()
   let seat = $state('')
@@ -34,7 +33,7 @@
     <button class="button main big">{t('pair')}</button>
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
   </form>
-  <footer><LanguageSwitch /><StaffDoor /></footer>
+  <footer><LanguageSwitch /></footer>
 </main>
 
 <style>

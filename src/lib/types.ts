@@ -13,7 +13,6 @@ export type Venue = {
   name: Words
   language: 'en' | 'ko'
   currency: string
-  after: 'lock' | 'restart'
   hold: number
   packages: Package[]
   plan: Cell[]
@@ -62,14 +61,14 @@ export type Order = {
 }
 
 export type Message = { id: number; at: number; sender: 'seat' | 'counter'; kind: 'text' | 'call'; body: string }
-export type SeatView = { seat: number; runs_server: boolean; session: Session | null; orders: Order[]; messages: Message[] }
+export type SeatView = { seat: number; session: Session | null; orders: Order[]; messages: Message[] }
 
 export type FloorSeat = {
   id: number
   online: boolean
-  can_wake: boolean
-  runs_server: boolean
   session: Session | null
+  /** Sold for this seat and not in use. */
+  ticket: { code: string; account: number; left: number } | null
   unread: Pick<Message, 'id' | 'at' | 'kind' | 'body'>[]
   /** Not a PC but part of the scenery, with made-up customers. */
   for_show?: true

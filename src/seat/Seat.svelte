@@ -4,7 +4,7 @@
   import { t, useVenueLanguage } from '../lib/i18n.svelte'
   import { Line } from '../lib/line.svelte'
   import { explain } from '../lib/problem'
-  import { inShell, shell, type Mode } from '../lib/shell'
+  import { inShell, shell } from '../lib/shell'
   import { chime, say } from '../lib/sound.svelte'
   import { leftOf } from '../lib/time'
   import type { SeatView, Venue } from '../lib/types'
@@ -16,10 +16,10 @@
   let venue = $state.raw<Venue>()
   let view = $state.raw<SeatView>()
   let soldOut = $state.raw<string[]>([])
-  let counter = $state<string>() // where it opens, if this PC runs the server itself
+  let address = $state<string>() // where the counter opens, if this PC runs the server itself
+  let pin = $state<string>() // and what it asks for there, until one is open
   let docked = $state(false)
   let playing = $state(false)
-  let games = $state.raw<string[]>()
   let toast = $state('')
   let toastTimer: ReturnType<typeof setTimeout>
 
@@ -28,37 +28,26 @@
       venue = data
       useCurrency(data.currency)
       useVenueLanguage(data.language)
-    } else if (type === 'seat') {
-      if (view?.session && !data.session) void finished()
-      view = data
-    } else if (type === 'sold_out') soldOut = data
-    else if (type === 'beat') counter = data ?? undefined
-    else if (type === 'command') void shell.power(data)
+    } else if (type === 'seat') view = data
+    else if (type === 'sold_out') soldOut = data
+    else if (type === 'beat') address = data ?? undefined
+    else if (type === 'pin') pin = data ?? undefined
   })
 
   const session = $derived(view?.session)
   const open = $derived(!!session && !session.away && (session.state === 'active' || session.state === 'paused'))
-  const mode = $derived<Mode>(open ? (docked ? 'dock' : 'home') : 'locked')
 
-  // The window follows the session: covering everything, a normal screen, or a strip over the game.
-  $effect(() => void shell.setMode(mode))
+  // Only whoever sits here turns the window into the strip and back. Whatever happens at the counter, it
+  // never comes up over a game by itself.
+  $effect(() => void shell.setMode(docked ? 'strip' : 'window'))
+  // The app says this when somebody starts it a second time: they want to see it, and not the strip.
+  addEventListener('wanted', () => (docked = false))
 
   $effect(() => {
-    if (!open) docked = false
     if (!session) playing = false
   })
 
-  // Tell the server which PC this is, so it can wake it later and show what is installed.
-  $effect(() => {
-    if (line.status !== 'open' || !inShell || games) return
-    void shell.info().then((info) => {
-      if (!info) return
-      games = info.games
-      void post('seat/report', info)
-    })
-  })
-
-  // Warn before time runs out. Spoken, because a game in full screen hides anything we draw.
+  // Warn before time runs out, and when it has.
   let warned = $state(Infinity)
   $effect(() => {
     if (!session || !open || session.mode !== 'prepaid') {
@@ -72,14 +61,23 @@
     } else if (mark < warned) {
       // Someone who sat down with little time left knows it already.
       if (warned !== Infinity || left > mark * 60 - 5) {
-        const words = mark === 1 ? t('one_minute_left') : t('minutes_left', { n: mark })
-        show(words)
-        chime()
-        say(words)
+        tell(mark === 1 ? t('one_minute_left') : t('minutes_left', { n: mark }))
       }
       warned = mark
     }
   })
+  let before: string | undefined
+  $effect(() => {
+    if (before === 'active' && session?.state === 'expired') tell(t('time_is_up'))
+    before = session?.state
+  })
+
+  /** Spoken as well, because a game in full screen hides anything we draw. */
+  function tell(words: string) {
+    show(words)
+    chime()
+    say(words)
+  }
 
   // A reply from the counter must not go unnoticed behind the home screen.
   let lastReply: number | undefined
@@ -93,11 +91,6 @@
     }
     lastReply = reply?.id ?? 0
   })
-
-  async function finished() {
-    await shell.closeGames()
-    if (venue?.after === 'restart' && !view?.runs_server) await shell.power('restart')
-  }
 
   function show(text: string) {
     toast = text
@@ -122,10 +115,15 @@
       docked = playing = true
       return
     }
+    // First the strip, then the game. The other way round, the strip could take the keyboard from it.
+    const wasPlaying = playing
+    docked = playing = true
+    await shell.setMode('strip')
     try {
       await shell.launch(game)
-      docked = playing = true
     } catch {
+      docked = false
+      playing = wasPlaying
       show(t('launch_failed'))
     }
   }
@@ -134,12 +132,12 @@
 {#if line.status === 'refused'}
   <Pair paired={() => line.open()} />
 {:else if venue && view}
-  {#if !session || !open}
-    <Lock {venue} {view} {counter} {act} />
-  {:else if docked}
-    <Dock seat={view.seat} {session} orders={view.orders} {act} home={() => (docked = false)} />
+  {#if docked}
+    <Dock {view} {act} home={() => (docked = false)} />
+  {:else if !session || !open}
+    <Lock {venue} {view} {address} {pin} {act} />
   {:else}
-    <Home {venue} {view} {session} {soldOut} {games} {act} {launch} {show} {playing} dock={() => (docked = true)} />
+    <Home {venue} {view} {session} {soldOut} {act} {launch} {show} {playing} dock={() => (docked = true)} />
   {/if}
 {/if}
 

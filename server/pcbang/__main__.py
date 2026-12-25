@@ -16,7 +16,7 @@ import uvicorn
 from . import db, demo
 from .club import Club
 from .venue import VenueError, load
-from .web import create_app, set_staff_password, staff_password_is_set
+from .web import counter_pin, create_app, set_staff_password, staff_password_is_set
 
 
 def main() -> int:
@@ -34,9 +34,7 @@ def main() -> int:
     club = Club(venue, db.connect(":memory:" if args.demo else str(args.data)), only=args.seat)
 
     if args.command == "password":
-        # The Windows app hands it over as a line of text, so that it never shows up in a list of programs.
-        asked = sys.stdin.isatty()
-        password = getpass.getpass("New counter password: ") if asked else sys.stdin.buffer.readline().decode().rstrip("\r\n")
+        password = getpass.getpass("New counter password: ") if sys.stdin.isatty() else sys.stdin.buffer.readline().decode().rstrip("\r\n")
         if len(password) < 4:
             print("Use at least 4 characters.", file=sys.stderr)
             return 2
@@ -54,7 +52,9 @@ def main() -> int:
         print(f"\nDemo: made-up customers, nothing is saved.\n  Counter   http://{here}/counter   password: demo")
         print(f"  A seat    http://{here}/seat?as=12   member: demo / {demo.PASSWORD}\n")
     else:
-        if not staff_password_is_set(club):
+        if args.seat is not None:
+            print(f"\nThe PIN for the counter is  {counter_pin(club)}")
+        elif not staff_password_is_set(club):
             letters = "abcdefghjkmnpqrstuvwxyz23456789"
             password = "-".join("".join(secrets.choice(letters) for _ in range(4)) for _ in range(3))
             set_staff_password(club, password)
@@ -97,15 +97,17 @@ def _stay_awake() -> None:
 
 
 def _counter_address(port: int) -> str | None:
-    return "  /  ".join(f"http://{a}:{port}" for a in _lan_addresses() if a != "127.0.0.1") or None
+    """One a line."""
+    return "\n".join(f"http://{a}:{port}" for a in _lan_addresses() if a != "127.0.0.1") or None
 
 
 def _lan_addresses() -> list[str]:
     """Where other devices can reach this PC, the likeliest first. There are several with several
     network cards, some of them virtual."""
     found = []
-    # 192.0.2.1 stands for anywhere on the internet. The card that leads there comes first.
-    for network in ("192.0.2.1", "192.168.255.255", "10.255.255.255", "172.31.255.255"):
+    # 192.0.2.1 stands for anywhere on the internet. The card that leads there comes first. The last one
+    # is Tailscale itself, if this PC has it.
+    for network in ("192.0.2.1", "192.168.255.255", "10.255.255.255", "172.31.255.255", "100.100.100.100"):
         with suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect((network, 1))  # sends nothing, only picks the network card
             found.append(s.getsockname()[0])
@@ -115,9 +117,9 @@ def _lan_addresses() -> list[str]:
 
 
 def pick_lan(addresses: list[str]) -> list[str]:
-    """The first one always counts: some buildings hand out addresses that otherwise belong to VPNs.
-    The rest only counts if it looks like a home network."""
-    networks = [ip_network(n) for n in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12")]
+    """The first one always counts. The rest only counts if it looks like a home network or like
+    Tailscale, which joins devices on different networks with addresses that begin with 100."""
+    networks = [ip_network(n) for n in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "100.64.0.0/10")]
     usable = [a for a in dict.fromkeys(addresses) if not ip_address(a).is_loopback and not ip_address(a).is_link_local]
     lan = [a for a in usable if any(ip_address(a) in n for n in networks)]
     return list(dict.fromkeys(usable[:1] + lan)) or ["127.0.0.1"]

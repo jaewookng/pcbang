@@ -1,14 +1,14 @@
 import type { Words } from './types'
 
 const words = {
-  // seat: lock screen
+  // seat: sign-in screen
   seat_free: ['This seat is free', '이용 가능한 자리입니다'],
   member: ['Member', '회원'],
   guest: ['Guest', '비회원'],
   member_id: ['Member ID', '아이디'],
   password: ['Password', '비밀번호'],
-  ticket_number: ['Ticket number', '티켓 번호'],
-  ticket_hint: ['Bought time before? Your ticket number still works', '이전에 받은 티켓 번호로 이어서 이용할 수 있습니다'],
+  code: ['Code', '코드'],
+  code_hint: ['The 4 digits on the label from the counter', '카운터에서 받은 라벨의 숫자 4자리'],
   start: ['Start', '사용 시작'],
   buy_time: ['Buy time', '시간 구매'],
   become_member: ['Become a member', '회원가입'],
@@ -37,13 +37,6 @@ const words = {
   pay_at_counter: ['Please pay at the counter', '카운터에서 결제해 주세요'],
   seat_n: ['Seat {seat}', '{seat}번'],
   no_connection_long: ['No connection to the counter. Trying again', '카운터와 연결이 끊겼습니다. 다시 연결하는 중입니다'],
-  staff_exit: ['Staff', '직원'],
-  staff_exit_hint: ['Counter password, to leave the lock screen', '잠금 화면을 끄려면 카운터 비밀번호를 입력하세요'],
-  exit_to_windows: ['Exit to Windows', 'Windows로 나가기'],
-  counter_opens_at: ['Counter: {address}', '카운터: {address}'],
-  restart_pc: ['Restart PC', 'PC 다시 시작'],
-  shut_down_pc: ['Turn off PC', 'PC 끄기'],
-  power_sure: ['Turn this PC off?', 'PC를 끌까요?'],
 
   // seat: pairing
   pair_title: ['Which seat is this?', '몇 번 자리인가요?'],
@@ -71,14 +64,13 @@ const words = {
   end_session: ['End session', '사용 종료'],
   end_sure: ['End your session?', '사용을 종료할까요?'],
   end_keeps_member: ['{time} stay on your account for next time', '남은 시간 {time}은 계정에 저장됩니다'],
-  end_keeps_ticket: ['{time} stay on ticket {ticket}. Write the number down', '남은 시간 {time}은 티켓 {ticket}에 저장됩니다. 번호를 적어 두세요'],
-  end_owes: ['The screen locks and you pay {amount} at the counter', '화면이 잠기고 카운터에서 {amount}을 결제합니다'],
-  end_programs: ['Games opened from here will be closed', '여기서 실행한 게임은 모두 종료됩니다'],
+  end_keeps_code: ['{time} stay on code {code} for next time', '남은 시간 {time}은 코드 {code}에 저장됩니다'],
+  end_owes: ['You pay {amount} at the counter', '카운터에서 {amount}을 결제합니다'],
   stay: ['Stay', '계속 이용'],
-  ticket_n: ['Ticket {ticket}', '티켓 {ticket}'],
+  code_n: ['Code {code}', '코드 {code}'],
   search: ['Search', '검색'],
   no_games: ['No game matches', '검색 결과가 없습니다'],
-  not_on_this_pc: ['Not on this PC', '설치되지 않음'],
+  no_games_here: ['No games were found on this PC', '이 PC에서 게임을 찾지 못했습니다'],
   only_in_windows: ['Games start in the Windows app. This is the browser view', '게임은 Windows 앱에서 실행됩니다. 지금은 브라우저 화면입니다'],
   launch_failed: ['It did not start. Please tell the counter', '실행하지 못했습니다. 카운터에 알려 주세요'],
   minutes_left: ['{n} minutes left', '{n}분 남았습니다'],
@@ -114,6 +106,8 @@ const words = {
   // counter
   counter_sign_in: ['Counter', '카운터'],
   sign_in: ['Sign in', '로그인'],
+  pin: ['PIN', 'PIN 번호'],
+  pin_hint: ['It is at the bottom of the screen on the PC', 'PC 화면 아래쪽에 있습니다'],
   sign_out: ['Sign out', '로그아웃'],
   floor: ['Floor', '매장'],
   members: ['Members', '회원'],
@@ -139,7 +133,7 @@ const words = {
   connection_lost: ['PC not responding', 'PC 응답 없음'],
   only_for_show: ['This seat is only for show', '보여 주기용 자리입니다'],
   customer: ['Customer', '고객'],
-  guest_n: ['Guest {ticket}', '비회원 {ticket}'],
+  guest_n: ['Guest {code}', '비회원 {code}'],
   started: ['Started', '시작 시간'],
   played: ['Played', '이용 시간'],
   left: ['Left', '남은 시간'],
@@ -159,19 +153,15 @@ const words = {
   take_and_end: ['Take payment and end', '결제 후 종료'],
   end_now: ['End session', '사용 종료'],
   end_now_sure: ['End the session at seat {seat}?', '{seat}번 자리 사용을 종료할까요?'],
-  start_guest: ['Start a guest', '비회원 시작'],
+  print_label: ['Print label', '라벨 인쇄'],
+  start_now: ['Start now', '바로 시작'],
+  code_waits: ['The clock starts when this code is typed in at the seat', '자리에서 이 코드를 입력하면 시간이 시작됩니다'],
   postpaid: ['Pay later', '후불'],
   postpaid_rate: ['{price} an hour', '시간당 {price}'],
   start_member: ['Start a member', '회원 시작'],
   find_member: ['Name or ID', '이름 또는 아이디'],
-  wake_pc: ['Turn on PC', 'PC 켜기'],
   pair_pc: ['Pair PC', 'PC 연결'],
   pair_code_is: ['Type this code on the seat PC. It works for 15 minutes and for more than one PC', '손님 PC에 입력하세요. 15분 동안 여러 PC에 쓸 수 있습니다'],
-  restart_sure: ['Restart the PC at seat {seat}? Unsaved play is lost', '{seat}번 PC를 다시 시작할까요? 진행 중인 게임이 종료됩니다'],
-  shutdown_sure: ['Turn off the PC at seat {seat}? Unsaved play is lost', '{seat}번 PC를 끌까요? 진행 중인 게임이 종료됩니다'],
-  server_sure: ['The PC at seat {seat} also runs the server. Every screen stops until it is back', '{seat}번 PC에서 서버도 실행 중입니다. 다시 켜질 때까지 모든 화면이 멈춥니다'],
-  yes_restart: ['Restart', '다시 시작'],
-  yes_shutdown: ['Turn off', '끄기'],
 
   // order rail
   to_do: ['To do', '할 일'],
@@ -232,21 +222,22 @@ const words = {
   say_settling: ['Seat {seat} is coming to pay', '{seat}번 손님이 계산하러 갑니다'],
   say_offline: ['The PC at seat {seat} stopped responding', '{seat}번 PC가 응답하지 않습니다'],
 
-  // setup page inside the Windows app
-  setup_title: ['Set up this PC', '이 PC 설정'],
-  counter_password: ['Counter password', '카운터 비밀번호'],
-  counter_password_hint: ['Opens the counter on the iPad, and gets you out of the lock screen here', 'iPad에서 카운터를 열 때와 이 PC의 잠금 화면에서 나갈 때 씁니다'],
-  start_with_windows: ['Lock this PC whenever Windows starts', 'Windows를 시작할 때마다 이 PC 잠그기'],
-  save_and_lock: ['Save and lock this PC', '저장하고 이 PC 잠그기'],
+  // page inside the Windows app, until the server is up
   starting: ['Starting', '시작하는 중'],
   starting_hint: ['The first time can take a minute', '처음에는 1분쯤 걸릴 수 있습니다'],
+  port_taken: [
+    'Something else is in the way, perhaps an older PC Bang server in a black window. Close it or restart the PC',
+    '다른 프로그램이 자리를 차지하고 있습니다. 검은 창에서 실행 중인 예전 PC Bang 서버일 수 있습니다. 그 창을 닫거나 PC를 다시 시작하세요',
+  ],
+  server_failed: ['It does not start on this PC. The reason is in server.log', '이 PC에서 시작하지 못하고 있습니다. 원인은 server.log에 있습니다'],
 
   // refusals, by the code the server or the shell sends
   no_connection: ['The counter does not answer', '카운터가 응답하지 않습니다'],
   bad_request: ['Something is missing or wrong', '입력한 내용을 확인해 주세요'],
   wrong_login: ['ID or password is wrong', '아이디 또는 비밀번호가 맞지 않습니다'],
-  wrong_ticket: ['There is no such ticket', '없는 티켓 번호입니다'],
+  wrong_ticket: ['This code does not work', '사용할 수 없는 코드입니다'],
   wrong_password: ['Wrong password', '비밀번호가 맞지 않습니다'],
+  wrong_pin: ['The PIN is wrong', 'PIN 번호가 맞지 않습니다'],
   wrong_code: ['The code is wrong or too old', '코드가 틀렸거나 만료되었습니다'],
   too_many_tries: ['Too many tries. Wait {wait} seconds', '여러 번 틀렸습니다. {wait}초 후 다시 시도하세요'],
   no_time: ['There is no time left. Buy time first', '남은 시간이 없습니다. 시간을 먼저 구매해 주세요'],
@@ -272,15 +263,11 @@ const words = {
   no_ticket: ['Please ask the counter to watch your seat', '카운터에 자리를 부탁해 주세요'],
   postpaid_session: ['This customer pays at the end', '후불로 이용 중인 손님입니다'],
   empty_message: ['Write something first', '내용을 입력해 주세요'],
-  seat_offline: ['That PC is off', 'PC가 꺼져 있습니다'],
-  cannot_wake: ['This PC cannot be turned on from here yet. Pair it first', '이 PC는 아직 원격으로 켤 수 없습니다. 먼저 연결해 주세요'],
   not_paired: ['This PC is not paired', '연결되지 않은 PC입니다'],
   staff_only: ['Please sign in again', '다시 로그인해 주세요'],
   bad_origin: ['Not allowed from here', '허용되지 않은 접근입니다'],
   bad_day: ['There is no such day', '없는 날짜입니다'],
   for_show: ['This seat is only for show', '보여 주기용 자리입니다'],
-  too_short: ['Use at least 4 characters', '4자 이상 입력해 주세요'],
-  server_failed: ['The counter could not start on this PC. The reason is in server.log', '이 PC에서 카운터를 시작하지 못했습니다. 원인은 server.log에 있습니다'],
 } satisfies Record<string, [string, string]>
 
 export type Key = keyof typeof words

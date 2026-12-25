@@ -30,7 +30,6 @@ class Venue:
     port: int
     day_starts_at: tuple[int, int]
     hold: int  # seconds a seat is held after its time runs out
-    after: str
     postpaid_unit: int  # seconds
     postpaid_minimum: int
     postpaid_round: int  # charges are rounded up to a multiple of this
@@ -73,7 +72,6 @@ class Venue:
             "name": self.name,
             "language": self.language,
             "currency": self.currency,
-            "after": self.after,
             "hold": self.hold,
             "packages": self.packages,
             "plan": self.plan,
@@ -161,7 +159,6 @@ def parse(raw: dict) -> Venue:
         port=_count({"port": raw.get("port", 8787)}, "port", "the venue", 1),
         day_starts_at=_clock(raw.get("day_starts_at", "06:00")),
         hold=60 * _count({"hold_minutes": session.get("hold_minutes", 3)}, "hold_minutes", "session"),
-        after=_one_of(session.get("after", "lock"), ("lock", "restart"), "session.after"),
         postpaid_unit=60 * _count({"unit_minutes": postpaid.get("unit_minutes", 10)}, "unit_minutes", "postpaid", 1),
         postpaid_minimum=_count({"minimum": postpaid.get("minimum", 0)}, "minimum", "postpaid"),
         postpaid_round=_count({"round_to": postpaid.get("round_to", 1)}, "round_to", "postpaid", 1),

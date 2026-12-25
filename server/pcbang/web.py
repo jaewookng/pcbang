@@ -4,9 +4,7 @@ import asyncio
 import json
 import logging
 import mimetypes
-import re
 import secrets
-import socket
 import time
 from collections import deque
 from collections.abc import Callable
@@ -89,13 +87,6 @@ class Pair(BaseModel):
     code: Short
 
 
-class Report(BaseModel):
-    hostname: Short = ""
-    mac: Short = ""
-    version: Short = ""
-    games: Annotated[list[Short], Field(max_length=200)] = []
-
-
 class SeatGuest(BaseModel):
     minutes: Minutes | None = None  # None: postpaid
     method: Method = "cash"
@@ -119,17 +110,13 @@ class Move(BaseModel):
     to: int
 
 
-class Power(BaseModel):
-    do: Literal["restart", "shutdown", "wake"]
-
-
 class SoldOut(BaseModel):
     sold_out: bool
 
 
 class Line:
     """One open WebSocket. Snapshots replace each other while the socket is busy, so a slow screen
-    gets the newest state instead of a backlog. Commands and alerts are queued and never merged."""
+    gets the newest state instead of a backlog. Alerts are queued and never merged."""
 
     def __init__(self, ws: WebSocket):
         self.ws = ws
@@ -168,7 +155,7 @@ class Hub:
         self.seats: dict[int, set[Line]] = {}
         self.counters: set[Line] = set()
         self.left: dict[int, float] = {}
-        self.address: str | None = None  # where the counter opens, for the lock screen
+        self.address: str | None = None  # where the counter opens, for the seat's screen
 
     def sweep(self) -> None:
         """A seat is offline once it has been gone for a few seconds. A page reload is faster than that."""
@@ -206,13 +193,6 @@ class Hub:
             for line in self.counters:
                 line.send("alert", alert)
 
-    def command(self, seat: int, do: str) -> None:
-        lines = self.seats.get(seat)
-        if not lines:
-            raise Refused("seat_offline")
-        for line in lines:
-            line.send("command", do)
-
     async def serve(self, ws: WebSocket, lines: set[Line], greet) -> None:
         line = Line(ws)
         lines.add(line)
@@ -237,6 +217,19 @@ def set_staff_password(club: Club, password: str) -> None:
         (hash_password(password),),
     )
     club.db.execute("DELETE FROM tokens WHERE kind = 'staff'")  # everyone signs in again
+    club.db.execute("DELETE FROM settings WHERE key = 'counter_pin'")  # it would show one that no longer works
+
+
+def counter_pin(club: Club) -> str:
+    """With one real seat the counter's password is made up here and shown on the seat's screen, so there
+    is nothing to set up or to forget. It stays the same from then on."""
+    row = club._one("SELECT value FROM settings WHERE key = 'counter_pin'")
+    if row:
+        return row["value"]
+    pin = f"{secrets.randbelow(10**6):06}"
+    set_staff_password(club, pin)
+    club.db.execute("INSERT INTO settings VALUES ('counter_pin', ?)", (pin,))
+    return pin
 
 
 def create_app(club: Club, demo: bool = False, address: Callable[[], str | None] | None = None) -> FastAPI:
@@ -296,7 +289,9 @@ def create_app(club: Club, demo: bool = False, address: Callable[[], str | None]
         if demo and (named := conn.headers.get("x-seat") or conn.query_params.get("as")):
             return int(named) if named.isdecimal() and int(named) in club.venue.seats else None
         if club.only is not None:  # the PC that this server runs on
-            return club.only if conn.client.host == "127.0.0.1" else None
+            # The name is checked too, or a web page could point its own name at this PC and read the PIN.
+            here = conn.client.host == "127.0.0.1" and conn.url.hostname in ("127.0.0.1", "localhost")
+            return club.only if here else None
         row = token_row(conn.cookies.get("pcbang_seat"), "seat")
         if row and row["seat"] in club.venue.seats:
             return row["seat"]
@@ -335,7 +330,7 @@ def create_app(club: Club, demo: bool = False, address: Callable[[], str | None]
     def check_staff_password(password: str) -> None:
         row = club._one("SELECT value FROM settings WHERE key = 'staff_password'")
         if not check_password(password, row["value"] if row else None):
-            raise Refused("wrong_password", 401)
+            raise Refused("wrong_password" if club.only is None else "wrong_pin", 401)
 
     Seat = Annotated[int, Depends(this_seat)]
 
@@ -365,7 +360,7 @@ def create_app(club: Club, demo: bool = False, address: Callable[[], str | None]
 
     @app.get("/api/ping")
     async def ping():
-        return {"app": "pcbang", "version": __version__, "name": club.venue.name, "language": club.venue.language, "demo": demo}
+        return {"app": "pcbang", "version": __version__, "name": club.venue.name, "language": club.venue.language, "demo": demo, "only": club.only}
 
     # ---- seats ----------------------------------------------------------------------------
 
@@ -380,11 +375,6 @@ def create_app(club: Club, demo: bool = False, address: Callable[[], str | None]
         club.db.execute("DELETE FROM tokens WHERE kind = 'seat' AND seat = ?", (body.seat,))
         grant(response, "seat", body.seat, None)
         return {"seat": body.seat}
-
-    @app.post("/api/seat/report")
-    async def report(body: Report, seat: Seat):
-        club.report(seat, body.hostname, body.mac, body.version, body.games)
-        return {}
 
     @app.post("/api/seat/sign-in")
     async def seat_sign_in(body: SignIn, seat: Seat):
@@ -440,11 +430,11 @@ def create_app(club: Club, demo: bool = False, address: Callable[[], str | None]
         club.call_staff(seat)
         return {}
 
-    @app.post("/api/seat/staff")
-    async def seat_staff(body: Secret, request: Request):
-        """Lets staff out of the lock screen on a seat PC."""
-        guarded(f"staff {request.client.host}", lambda: check_staff_password(body.password))
-        return {}
+    def show_pin(lines) -> None:
+        """The way into the counter is on the seat's screen for as long as no counter is open."""
+        if club.only is not None:
+            for line in lines:
+                line.show("pin", None if hub.counters else counter_pin(club))
 
     @app.websocket("/ws/seat")
     async def seat_socket(ws: WebSocket):
@@ -457,13 +447,11 @@ def create_app(club: Club, demo: bool = False, address: Callable[[], str | None]
         def greet(line: Line):
             line.show("venue", club.venue.public())
             line.show("sold_out", club.sold_out())
+            show_pin([line])
             line.show("seat", club.seat_view(seat))
             if hub.address:
                 line.show("beat", hub.address)
 
-        # With other seats around, turning this PC off takes a second thought.
-        here = ws.client.host == ws.scope["server"][0] and not demo and club.only is None
-        (club.hosts.add if here else club.hosts.discard)(seat)
         club.set_online(seat, True)
         hub.flush()
         lines = hub.seats.setdefault(seat, set())
@@ -496,7 +484,10 @@ def create_app(club: Club, demo: bool = False, address: Callable[[], str | None]
 
     @app.post("/api/counter/seats/{seat}/guest", **staff)
     async def start_guest(seat: int, body: SeatGuest):
-        return {"ticket": club.seat_guest(seat, body.minutes, body.method)}
+        if body.minutes is not None:
+            return {"ticket": club.sell_ticket(seat, body.minutes, body.method)}
+        club.seat_guest(seat)
+        return {}
 
     @app.post("/api/counter/seats/{seat}/member", **staff)
     async def start_member(seat: int, body: SeatMember):
@@ -536,14 +527,6 @@ def create_app(club: Club, demo: bool = False, address: Callable[[], str | None]
     @app.get("/api/counter/seats/{seat}/messages", **staff)
     async def messages(seat: int):
         return club.conversation(seat)
-
-    @app.post("/api/counter/seats/{seat}/power", **staff)
-    async def power(seat: int, body: Power):
-        if body.do == "wake":
-            wake(club.mac_of(seat))
-        else:
-            hub.command(club.check_seat(seat), body.do)
-        return {}
 
     @app.post("/api/counter/orders/{order}/advance", **staff)
     async def advance(order: int):
@@ -605,8 +588,12 @@ def create_app(club: Club, demo: bool = False, address: Callable[[], str | None]
             line.show("venue", club.venue.public())
             line.show("sold_out", club.sold_out())
             line.show("floor", club.floor_view())
+            show_pin(hub.seats.get(club.only, ()))
 
-        await hub.serve(ws, hub.counters, greet)
+        try:
+            await hub.serve(ws, hub.counters, greet)
+        finally:
+            show_pin(hub.seats.get(club.only, ()))
 
     # ---- the screens themselves -----------------------------------------------------------
 
@@ -633,13 +620,3 @@ def create_app(club: Club, demo: bool = False, address: Callable[[], str | None]
         mimetypes.add_type(kind, ending)
     app.mount("/assets", StaticFiles(directory=WEB / "assets", check_dir=False))
     return app
-
-
-def wake(mac: str | None) -> None:
-    """Wake-on-LAN: six FF bytes, then the address sixteen times."""
-    digits = re.sub(r"[^0-9a-fA-F]", "", mac or "")
-    if len(digits) != 12:
-        raise Refused("cannot_wake")
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        s.sendto(b"\xff" * 6 + bytes.fromhex(digits) * 16, ("255.255.255.255", 9))

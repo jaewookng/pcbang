@@ -37,6 +37,13 @@ def club(clock):
     return Club(parse(RAW), db.connect(":memory:"), clock)
 
 
+def seat_with_code(club, seat, minutes=60):
+    """A guest who bought time and typed in the code. Returns the code."""
+    code = club.sell_ticket(seat, minutes)
+    club.use_ticket(seat, code)
+    return code
+
+
 @pytest.fixture
 def mina(club):
     """A member with an hour on the account."""

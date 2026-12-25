@@ -13,7 +13,7 @@
   let { venue, view, act }: Props = $props()
 
   let step = $state<'sign-in' | 'join' | 'buy' | 'buy-as-member'>('sign-in')
-  let who = $state<'member' | 'guest'>('member')
+  let who = $state<'guest' | 'member'>('guest')
   let login = $state('')
   let password = $state('')
   let name = $state('')
@@ -31,7 +31,7 @@
   $effect(() => {
     session?.id
     step = 'sign-in'
-    who = 'member'
+    who = 'guest'
     login = password = name = ticket = problem = hint = ''
     elsewhere = undefined
   })
@@ -121,7 +121,7 @@
     <h1 class="sign">{session.guest ? t('back_soon_guest') : t('back_soon', { name: session.name })}</h1>
     <!-- svelte-ignore a11y_autofocus -->
     <input class="field" type={session.guest ? 'text' : 'password'} inputmode={session.guest ? 'numeric' : undefined} autofocus required bind:value={password}
-      placeholder={session.guest ? t('ticket_number') : t('password')} aria-label={session.guest ? t('ticket_number') : t('password')} autocomplete="off" />
+      placeholder={t(session.guest ? 'code' : 'password')} aria-label={t(session.guest ? 'code' : 'password')} autocomplete="off" />
     <button class="button main big" disabled={busy}>{t('unlock')}</button>
     {@render trouble()}
   </form>
@@ -161,8 +161,8 @@
   <form class="stack" onsubmit={form(() => signIn())}>
     <h1 class="sign">{t('seat_free')}</h1>
     <div class="tabs" role="tablist">
-      {#each ['member', 'guest'] as const as tab (tab)}
-        <button type="button" role="tab" aria-selected={who === tab} onclick={() => ((who = tab), (problem = ''))}>{t(tab)}</button>
+      {#each ['guest', 'member'] as const as tab (tab)}
+        <button type="button" role="tab" aria-selected={who === tab} onclick={() => ((who = tab), (problem = ''))}>{t(tab === 'guest' ? 'code' : 'member')}</button>
       {/each}
     </div>
     {#if who === 'member'}
@@ -170,8 +170,9 @@
       <input class="field" autofocus required bind:value={login} placeholder={t('member_id')} aria-label={t('member_id')} autocomplete="off" spellcheck="false" />
       <input class="field" type="password" required bind:value={password} placeholder={t('password')} aria-label={t('password')} autocomplete="off" />
     {:else}
-      <input class="field" inputmode="numeric" required bind:value={ticket} placeholder={t('ticket_number')} aria-label={t('ticket_number')} autocomplete="off" />
-      <p class="muted">{t('ticket_hint')}</p>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input class="field" autofocus inputmode="numeric" required maxlength="20" bind:value={ticket} placeholder={t('code')} aria-label={t('code')} autocomplete="off" />
+      <p class="muted">{t('code_hint')}</p>
     {/if}
     <button class="button main big" disabled={busy}>{t('start')}</button>
     {@render trouble()}

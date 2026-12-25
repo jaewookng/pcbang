@@ -6,10 +6,17 @@
   import { ink, lettering } from '../lib/lettering'
   import type { SeatView, Venue } from '../lib/types'
   import Desk from './Desk.svelte'
-  import StaffDoor from './StaffDoor.svelte'
 
-  type Props = { venue: Venue; view: SeatView; counter: string | undefined; act: (path: string, body?: unknown) => Promise<boolean> }
-  let { venue, view, counter, act }: Props = $props()
+  type Props = {
+    venue: Venue
+    view: SeatView
+    /** Where the counter opens, one address a line, and what it asks for there, if this PC runs the server
+        itself. The PIN is only here for as long as no counter is open. */
+    address: string | undefined
+    pin: string | undefined
+    act: (path: string, body?: unknown) => Promise<boolean>
+  }
+  let { venue, view, address, pin, act }: Props = $props()
 
   let ready = $state(false)
   void lettering.then(() => (ready = true))
@@ -24,7 +31,6 @@
     <p class="sign venue">{pick(venue.name)}</p>
     <div class="tools">
       <LanguageSwitch />
-      <StaffDoor idle={!view.session && !view.runs_server} />
       <time class="sign">{timeOfDay(clock.now)}</time>
     </div>
   </header>
@@ -39,11 +45,23 @@
   <section class="desk"><Desk {venue} {view} {act} /></section>
 
   <footer>
-    <ul class="notices" aria-label={t('notices')}>
-      {#each venue.notices as notice (notice)}<li>{pick(notice)}</li>{/each}
-      {#if counter}<li>{t('counter_opens_at', { address: counter })}</li>{/if}
-    </ul>
-    <dl class="prices" aria-label={t('prices')}>
+    <div class="left">
+      <ul class="notices" aria-label={t('notices')}>
+        {#each venue.notices as notice (notice)}<li>{pick(notice)}</li>{/each}
+      </ul>
+      {#if pin}
+        <dl class="counter" aria-label={t('counter')}>
+          {#if address}
+            <div>
+              <dt>{t('counter')}</dt>
+              {#each address.split('\n') as one (one)}<dd class="address">{one}</dd>{/each}
+            </div>
+          {/if}
+          <div><dt>{t('pin')}</dt><dd class="sign">{pin}</dd></div>
+        </dl>
+      {/if}
+    </div>
+    <dl aria-label={t('prices')}>
       {#each venue.packages as p (p.minutes)}
         <div><dt>{duration(p.minutes)}</dt><dd class="sign">{money(p.price)}</dd></div>
       {/each}
@@ -113,27 +131,70 @@
     border-top: 1px solid var(--line);
     font-size: 14px;
   }
-  .notices {
+  .left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    justify-content: space-between;
+    gap: 16px 32px;
+  }
+  .notices,
+  dt {
     color: var(--ink-2);
   }
-  .prices {
+  dl {
     display: flex;
     flex-wrap: wrap;
     gap: 16px 32px;
   }
-  .prices dt {
-    color: var(--ink-2);
-  }
-  .prices dd {
+  dd {
     margin-top: 4px;
     font-size: 22px;
+    line-height: 28px;
+  }
+  .address {
+    font-size: 18px;
+    font-weight: 500;
+  }
+  .address + .address {
+    margin-top: 0;
   }
 
-  @media (max-width: 1100px) {
+  /* As a window on a small laptop. The counter's address and PIN always stay in sight. */
+  @media (max-height: 760px) {
     main {
-      column-gap: 32px;
-      padding: 24px 32px;
+      padding-block: 24px 20px;
+    }
+    svg {
+      height: min(50vh, 50vw / var(--ratio));
+    }
+    .zone {
+      margin-top: 24px;
+    }
+    footer {
+      padding-top: 16px;
+    }
+  }
+  @media (max-width: 1200px) {
+    main {
       grid-template-columns: 1fr 360px;
+      column-gap: 32px;
+      padding-inline: 32px;
+    }
+    dl {
+      column-gap: 20px;
+    }
+    dd {
+      font-size: 18px;
+      line-height: 24px;
+    }
+    .address {
+      font-size: 16px;
+    }
+  }
+  @media (max-width: 1000px) {
+    .notices {
+      display: none;
     }
   }
 </style>

@@ -5,5 +5,5 @@
   "local": false,
   "remote": { "urls": ["http://127.0.0.1:8787/"] },
   "windows": ["main"],
-  "permissions": ["allow-alive", "allow-shell-info", "allow-set-mode", "allow-drag", "allow-launch", "allow-close-games", "allow-power", "allow-leave-kiosk"]
+  "permissions": ["allow-installed", "allow-launch", "allow-set-mode", "allow-drag"]
 }

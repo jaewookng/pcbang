@@ -12,7 +12,8 @@ from pcbang.auth import check_password
     "found, printed",
     [
         (["192.168.0.10", "192.168.0.10"], ["192.168.0.10"]),
-        (["192.168.0.10", "100.100.1.2", "127.0.0.1"], ["192.168.0.10"]),  # a VPN beside the LAN
+        (["192.168.0.10", "100.100.1.2", "127.0.0.1"], ["192.168.0.10", "100.100.1.2"]),  # Tailscale beside the LAN
+        (["192.168.0.10", "203.0.113.5"], ["192.168.0.10"]),  # an address on the internet beside it
         (["10.5.0.2", "192.168.0.10"], ["10.5.0.2", "192.168.0.10"]),  # a VPN that everything goes through
         (["100.64.1.2", "172.20.0.1"], ["100.64.1.2", "172.20.0.1"]),  # a building's network, a virtual one beside it
         (["10.0.0.5", "172.20.0.1", "10.0.0.5"], ["10.0.0.5", "172.20.0.1"]),  # a virtual network beside it
@@ -30,7 +31,7 @@ def run(tmp_path, *args, **options):
 
 
 @pytest.mark.parametrize("password", ["4821", "바둑이 1마리"])
-def test_the_app_hands_over_the_counter_password(tmp_path, password):
+def test_the_counter_password_can_be_set(tmp_path, password):
     assert run(tmp_path, "password", input=f"{password}\r\n".encode()).returncode == 0
     stored = db.connect(str(tmp_path / "pcbang.db")).execute("SELECT value FROM settings WHERE key = 'staff_password'").fetchone()
     assert check_password(password, stored["value"])

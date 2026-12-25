@@ -39,7 +39,7 @@
 </script>
 
 <div class="food">
-  <div class="board scroll">
+  <div class="scroll"><div class="board">
     {#each menu as group (group.category.en)}
       <section>
         <h2 class="sign">{pick(group.category)}</h2>
@@ -57,7 +57,7 @@
         </ul>
       </section>
     {/each}
-  </div>
+  </div></div>
 
   <div class="side scroll">
     <section class="slip">
@@ -121,10 +121,11 @@
     grid-template-columns: 1fr 376px;
     height: 100%;
   }
+  /* As high as its content, inside of what scrolls. Otherwise it would go on to the right, out of sight. */
   .board {
     columns: 2 360px;
     column-gap: 64px;
-    padding: 40px;
+    padding: 40px 40px 0;
   }
   .board section {
     break-inside: avoid;
@@ -245,5 +246,37 @@
   }
   .hot {
     color: var(--signal);
+  }
+
+  /* As a window on a laptop: smaller lettering, so that the whole board is in sight. */
+  @media (max-width: 1600px) {
+    .food {
+      grid-template-columns: 1fr 336px;
+    }
+    .board {
+      columns: 2 240px;
+      column-gap: 40px;
+      padding: 24px 32px 0;
+    }
+    .board section {
+      margin-bottom: 24px;
+    }
+    .board h2 {
+      margin-bottom: 4px;
+      font-size: 19px;
+    }
+    .dish {
+      min-height: 44px;
+      padding: 8px 0;
+    }
+    .dish .sign {
+      font-size: 21px;
+    }
+    .price {
+      font-size: 15px;
+    }
+    .side {
+      padding-right: 24px;
+    }
   }
 </style>

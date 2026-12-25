@@ -1,6 +1,6 @@
 <script lang="ts">
   import { get } from '../lib/api'
-  import { dateOf, duration } from '../lib/format'
+  import { codeOf, dateOf, duration } from '../lib/format'
   import { t } from '../lib/i18n.svelte'
   import type { Member } from '../lib/types'
   import { desk } from './desk.svelte'
@@ -73,7 +73,7 @@
         {#each members as m (m.id)}
           <tr aria-selected={chosen === m.id} onclick={() => choose(m.id)}>
             <td><button onclick={() => choose(m.id)}>{m.guest ? t('guest') : m.name}</button></td>
-            <td class="muted">{m.login}</td>
+            <td class="muted">{m.guest ? codeOf(m.login) : m.login}</td>
             <td class="number">{duration(Math.floor(m.left / 60))}</td>
             <td class="number">{m.seat ?? ''}</td>
             <td class="number muted since">{dateOf(m.since)}</td>
@@ -97,7 +97,7 @@
     </aside>
   {:else if member}
     <aside class="slip">
-      <h2 class="sign">{member.guest ? t('guest_n', { ticket: member.login }) : member.name}</h2>
+      <h2 class="sign">{member.guest ? t('guest_n', { code: codeOf(member.login) }) : member.name}</h2>
       <p class="row total"><span>{t('left')}</span><span>{duration(Math.floor(member.left / 60))}</span></p>
       <h3>{t('sell_time')}</h3>
       {#key member.id}<SellTime free {sell} />{/key}

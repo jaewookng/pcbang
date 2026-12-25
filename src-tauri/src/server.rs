@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+use serde::Serialize;
 use tauri::Url;
 
 use crate::job::Job;
@@ -14,7 +15,7 @@ use crate::job::Job;
 /// `hooks.nsh` opens the same port in the Windows firewall.
 const PORT: u16 = 8787;
 /// Where this PC sits on the floor plan. The server fills the other seats with made-up customers.
-const SEAT: &str = "12";
+const SEAT: u32 = 7;
 const PATIENCE: Duration = Duration::from_secs(2);
 
 pub struct Server {
@@ -43,19 +44,10 @@ impl Server {
         }
         let log = self.log()?;
         let job = Job::new().ok_or(io::ErrorKind::Other)?;
-        let child = self.command().args(["--seat", SEAT, "--port", &PORT.to_string()]).stdout(log.try_clone()?).stderr(log).spawn()?;
+        let child = self.command().args(["--seat", &SEAT.to_string(), "--port", &PORT.to_string()]).stdout(log.try_clone()?).stderr(log).spawn()?;
         job.adopt(&child);
         self.running = Some((child, job));
         Ok(())
-    }
-
-    pub fn set_password(&self, password: &str) -> io::Result<()> {
-        if !self.python.exists() {
-            return Ok(());
-        }
-        let mut child = self.command().arg("password").stdin(Stdio::piped()).stderr(self.log()?).spawn()?;
-        writeln!(child.stdin.take().expect("piped above"), "{password}")?;
-        if child.wait()?.success() { Ok(()) } else { Err(io::ErrorKind::Other.into()) }
     }
 
     fn command(&self) -> Command {
@@ -84,13 +76,26 @@ pub fn url(path: &str) -> Url {
     Url::parse(&format!("http://127.0.0.1:{PORT}{path}")).expect("a constant")
 }
 
-/// Asked before the server's page is opened: is it up, and is it a PC bang server at all?
-pub fn answers() -> bool {
-    is_ours(SocketAddr::from(([127, 0, 0, 1], PORT)))
+/// Who answers at the place of the server. It can be a stranger: some other program, or a server from an
+/// older version that is still running and would ask for a seat number.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Found {
+    Nobody,
+    Stranger,
+    Server,
 }
 
-fn is_ours(address: SocketAddr) -> bool {
-    ask(address).is_ok_and(|reply| reply.contains("\"app\":\"pcbang\""))
+pub fn look() -> Found {
+    look_at(SocketAddr::from(([127, 0, 0, 1], PORT)))
+}
+
+fn look_at(address: SocketAddr) -> Found {
+    match ask(address) {
+        Ok(reply) if reply.contains("\"app\":\"pcbang\"") && reply.contains(&format!("\"only\":{SEAT}")) => Found::Server,
+        Ok(_) => Found::Stranger,
+        Err(_) => Found::Nobody,
+    }
 }
 
 fn ask(address: SocketAddr) -> io::Result<String> {
@@ -120,17 +125,17 @@ mod tests {
     }
 
     #[test]
-    fn only_a_pc_bang_server_counts() {
-        assert!(is_ours(serve("HTTP/1.1 200 OK\r\n\r\n{\"app\":\"pcbang\",\"version\":\"0.1.0\"}")));
-        assert!(!is_ours(serve("HTTP/1.1 200 OK\r\n\r\n<title>Something else on this port</title>")));
-        assert!(!is_ours(serve("")));
-        assert!(!is_ours(SocketAddr::from(([127, 0, 0, 1], 1))));
+    fn only_the_server_of_this_seat_counts() {
+        assert_eq!(look_at(serve("HTTP/1.1 200 OK\r\n\r\n{\"app\":\"pcbang\",\"version\":\"0.3.0\",\"only\":7}")), Found::Server);
+        assert_eq!(look_at(serve("HTTP/1.1 200 OK\r\n\r\n{\"app\":\"pcbang\",\"version\":\"0.1.0\"}")), Found::Stranger);
+        assert_eq!(look_at(serve("HTTP/1.1 200 OK\r\n\r\n<title>Something else on this port</title>")), Found::Stranger);
+        assert_eq!(look_at(SocketAddr::from(([127, 0, 0, 1], 1))), Found::Nobody);
     }
 
     #[test]
     fn without_a_bundled_server_nothing_is_started() {
         let nowhere = std::env::temp_dir().join("pcbang-no-such-folder");
         let mut server = Server::new(nowhere.join("python.exe"), nowhere.join("venue.toml"), nowhere.clone());
-        assert!(server.keep_running().is_ok() && server.set_password("4821").is_ok() && server.running.is_none() && !nowhere.exists());
+        assert!(server.keep_running().is_ok() && server.running.is_none() && !nowhere.exists());
     }
 }

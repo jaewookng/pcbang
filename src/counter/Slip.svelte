@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { ArrowRightLeft, Pause, Play, Plug, Power, RotateCw, X } from '@lucide/svelte'
+  import { ArrowRightLeft, Pause, Play, Plug, Printer, X } from '@lucide/svelte'
   import { get } from '../lib/api'
-  import { countdown, duration, hoursMinutes, money, timeOfDay } from '../lib/format'
+  import { codeOf, countdown, duration, hoursMinutes, money, timeOfDay } from '../lib/format'
   import { pick, t, type Key } from '../lib/i18n.svelte'
   import { leftOf, playedOf } from '../lib/time'
   import type { FloorSeat, Member, Message, Method, Session } from '../lib/types'
   import { desk } from './desk.svelte'
+  import Label from './Label.svelte'
   import SellTime from './SellTime.svelte'
 
   const seat = $derived(desk.seat)
@@ -73,13 +74,6 @@
     await seatAct('settle', { method })
   }
 
-  async function power(action: 'restart' | 'shutdown') {
-    if (!seat) return
-    const doubt = seat.runs_server ? 'server_sure' : s ? (`${action}_sure` as const) : undefined
-    if (doubt && !(await desk.ask(t(doubt, { seat: seat.id }), t(`yes_${action}`)))) return
-    await seatAct('power', { do: action })
-  }
-
   async function send(event: SubmitEvent) {
     event.preventDefault()
     if (!(await seatAct('say', { body: reply }))) return
@@ -105,7 +99,7 @@
     </header>
 
     {#if s}
-      <p class="row"><span class="muted">{t('customer')}</span><span>{s.ticket ? t('guest_n', { ticket: s.ticket }) : s.guest ? t('guest') : s.name}</span></p>
+      <p class="row"><span class="muted">{t('customer')}</span><span>{s.ticket ? t('guest_n', { code: codeOf(s.ticket) }) : s.guest ? t('guest') : s.name}</span></p>
       <p class="row"><span class="muted">{t('started')}</span><span>{timeOfDay(s.started_at)}</span></p>
       <p class="row"><span class="muted">{t('played')}</span><span>{hoursMinutes(playedOf(s))}</span></p>
       {#if s.mode === 'prepaid'}
@@ -140,7 +134,16 @@
         {#key s.id}<SellTime free sell={(minutes, method) => desk.act(`members/${s.account}/time`, { minutes, method })} />{/key}
       {/if}
     {:else}
-      <h3>{t('start_guest')}</h3>
+      {#if seat.ticket && desk.label}
+        {const account = $derived(seat.ticket.account)}
+        <div class="ticket">
+          <Label {...desk.label} />
+          <p class="muted">{t('code_waits')}</p>
+          <button class="button main" onclick={() => print()}><Printer size={16} />{t('print_label')}</button>
+          <button class="button" onclick={() => seatAct('member', { account })}>{t('start_now')}</button>
+        </div>
+      {/if}
+      <h3>{t('sell_time')}</h3>
       {#key seat.id}<SellTime sell={(minutes, method) => seatAct('guest', { minutes, method })} />{/key}
       <button class="button wide" onclick={() => seatAct('guest', { minutes: null })}>
         {t('postpaid')}<span class="muted">{t('postpaid_rate', { price: money(desk.zone(seat.id)?.per_hour ?? 0) })}</span>
@@ -166,12 +169,9 @@
           <button class="button" onclick={() => seatAct('pause')}><Pause size={16} />{t('pause')}</button>
         {/if}
         {#if s.state !== 'settling' && !desk.only}<button class="button" onclick={() => (desk.moving = seat.id)}><ArrowRightLeft size={16} />{t('move')}</button>{/if}
+        {#if s.ticket}<button class="button" onclick={() => print()}><Printer size={16} />{t('print_label')}</button>{/if}
       {/if}
-      {#if seat.online}
-        <button class="button" onclick={() => power('restart')}><RotateCw size={16} />{t('yes_restart')}</button>
-        <button class="button" onclick={() => power('shutdown')}><Power size={16} />{t('yes_shutdown')}</button>
-      {:else if !desk.only}
-        {#if seat.can_wake}<button class="button" onclick={() => seatAct('power', { do: 'wake' })}><Power size={16} />{t('wake_pc')}</button>{/if}
+      {#if !seat.online && !desk.only}
         <button class="button" onclick={async () => (pairing = await desk.act('pairing-code'))}><Plug size={16} />{t('pair_pc')}</button>
       {/if}
     </div>
@@ -247,6 +247,14 @@
   h3 {
     margin: 16px 0 8px;
     font-weight: 700;
+  }
+  .ticket {
+    display: grid;
+    gap: 4px;
+    margin-top: 16px;
+  }
+  .ticket .muted {
+    margin: 4px 0 8px;
   }
   .wide {
     width: 100%;

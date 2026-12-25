@@ -20,6 +20,9 @@ export function money(amount: number): string {
   return formatter!.format(value)
 }
 
+/** 7-4821: the seat that a ticket was sold for, and the digits that make it unique. */
+export const codeOf = (ticket: string) => `${ticket.slice(0, -4)}-${ticket.slice(-4)}`
+
 /** 1:24:08 */
 export function countdown(seconds: number): string {
   const s = Math.max(0, seconds)

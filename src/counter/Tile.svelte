@@ -43,6 +43,9 @@
     {#if s.mode === 'prepaid' && s.state !== 'settling'}<span class="bar"><TimeBar share={shareOf(s)} tone={toneOf(s)} /></span>{/if}
   {:else if !seat.online}
     <span class="name">{t('pc_off')}</span>
+  {:else if seat.ticket}
+    <span class="name">{t('code')}</span>
+    <span class="sign time sold">{seat.ticket.code.slice(-4)}</span>
   {/if}
 </button>
 
@@ -132,6 +135,9 @@
     margin-top: 4px;
     font-size: 24px;
     white-space: nowrap;
+  }
+  .sold {
+    color: var(--ink);
   }
   .small {
     font-size: 14px;

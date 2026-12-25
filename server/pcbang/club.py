@@ -6,7 +6,6 @@ missed tick or a server restart cannot change what a customer has left.
 
 from __future__ import annotations
 
-import json
 import secrets
 import sqlite3
 import time
@@ -31,7 +30,6 @@ class Club:
         self.venue, self.db, self.now = venue, db, now
         self.only = only  # the one real seat, if the others are only for show
         self.online: set[int] = set()
-        self.hosts: set[int] = set()  # seats whose PC also runs this server
         self.dirty: set[int] = set()  # seats whose screens need a fresh snapshot
         self.alerts: list[dict] = []  # announced once at the counter, with a sound
         self.floor_changed = False
@@ -43,6 +41,8 @@ class Club:
         gap = self.now() - int(beat["value"]) if beat else 0
         if not 0 <= gap <= 60:
             self.skip(gap)
+        if only is not None:
+            self._take_along(only)
         self._beat()
 
     # ---- plumbing -------------------------------------------------------------------------
@@ -87,6 +87,13 @@ class Club:
             self.db.execute("UPDATE sessions SET expired_at = expired_at + ? WHERE ended_at IS NULL AND state = 'expired'", (seconds,))
             for s in self._all("SELECT seat FROM sessions WHERE ended_at IS NULL"):
                 self._touch(s["seat"])
+
+    def _take_along(self, only: int) -> None:
+        """The real seat has another number than at the last start. Whoever was sitting there comes along."""
+        with self._tx():
+            for s in self._all("SELECT * FROM sessions WHERE ended_at IS NULL AND seat != ? ORDER BY id DESC", only):
+                if not self.live(only):
+                    self._move(s, only)
 
     def _beat(self) -> None:
         self.db.execute(
@@ -204,9 +211,14 @@ class Club:
     def sign_in(self, seat: int, login: str, password: str, move: bool = False) -> None:
         self._sit(seat, self._check_member(login, password), move)
 
+    @staticmethod
+    def _code(seat: int, typed: str) -> str:
+        """A ticket's code however it is typed: 7-4821, 74821 or, at seat 7 itself, just 4821."""
+        digits = "".join(c for c in typed if c.isdecimal())
+        return f"{seat}{digits}" if len(digits) == 4 else digits
+
     def use_ticket(self, seat: int, ticket: str, move: bool = False) -> None:
-        digits = "".join(c for c in ticket if c.isdecimal())
-        row = self._one("SELECT * FROM accounts WHERE kind = 'guest' AND login = ?", digits)
+        row = self._one("SELECT * FROM accounts WHERE kind = 'guest' AND login = ?", self._code(seat, ticket))
         if not row:
             raise Refused("wrong_ticket", 401)
         self._sit(seat, row, move)
@@ -229,12 +241,15 @@ class Club:
                 "INSERT INTO sessions (seat, account, mode, state, per_hour, started_at, clock_from) VALUES (?, ?, ?, 'active', ?, ?, ?)",
                 (seat, account["id"], mode, self.venue.zone_of(seat).per_hour, self.now(), self.now()),
             )
-            # A request made from this lock screen has been overtaken by events.
-            self.db.execute(
-                "UPDATE orders SET state = 'cancelled' WHERE seat = ? AND kind = 'time' AND session IS NULL AND paid_at IS NULL AND state = 'new'",
-                (seat,),
-            )
-            self._touch(seat)
+            self._overtake(seat)
+
+    def _overtake(self, seat: int) -> None:
+        """Whoever asked for time at this sign-in screen has no more need to."""
+        self.db.execute(
+            "UPDATE orders SET state = 'cancelled' WHERE seat = ? AND kind = 'time' AND session IS NULL AND paid_at IS NULL AND state = 'new'",
+            (seat,),
+        )
+        self._touch(seat)
 
     def join(self, login: str, password: str, name: str) -> int:
         """Create a member with no time on the account yet."""
@@ -263,14 +278,18 @@ class Club:
             raise Refused("no_such_account", 404)
         self.db.execute("UPDATE accounts SET secret = ? WHERE id = ?", (hash_password(password), account_id))
 
-    def _new_guest(self) -> sqlite3.Row:
+    def _new_guest(self, seat: int) -> sqlite3.Row:
+        """A ticket's code starts with the seat that it is sold for. The four digits after it are different every time."""
         while True:
-            ticket = str(secrets.randbelow(900_000) + 100_000)
-            if not self._one("SELECT 1 FROM accounts WHERE login = ?", ticket):
+            code = f"{seat}{secrets.randbelow(10_000):04}"
+            # There are only so many, so a code that is used up may go round again.
+            self.db.execute(
+                "UPDATE accounts SET login = login || '#' || id WHERE login = ? AND balance = 0 AND id NOT IN (SELECT account FROM sessions WHERE ended_at IS NULL)",
+                (code,),
+            )
+            if not self._one("SELECT 1 FROM accounts WHERE login = ?", code):
                 break
-        row = self.db.execute(
-            "INSERT INTO accounts (kind, login, name, created_at) VALUES ('guest', ?, ?, ?)", (ticket, ticket, self.now())
-        )
+        row = self.db.execute("INSERT INTO accounts (kind, login, name, created_at) VALUES ('guest', ?, ?, ?)", (code, code, self.now()))
         return self.account(row.lastrowid)
 
     # ---- while seated ---------------------------------------------------------------------
@@ -286,12 +305,9 @@ class Club:
     def come_back(self, seat: int, secret: str) -> None:
         s = self._need_live(seat)
         account = self.account(s["account"])
-        right = (
-            check_password(secret, account["secret"])
-            if account["kind"] == "member"
-            else "".join(c for c in secret if c.isdecimal()) == account["login"]
-        )
-        if not right:
+        if account["kind"] == "guest" and self._code(seat, secret) != account["login"]:
+            raise Refused("wrong_ticket", 401)
+        if account["kind"] == "member" and not check_password(secret, account["secret"]):
             raise Refused("wrong_login", 401)
         self._set(s, away=0)
 
@@ -401,7 +417,7 @@ class Club:
         self._touch(o["seat"])
 
     def pay_order(self, order_id: int, method: str) -> str | None:
-        """Returns the ticket number when this sells time to a guest."""
+        """Returns the code when this sells time to a guest."""
         with self._tx():
             o = self._order(order_id)
             if o["paid_at"] is not None:
@@ -411,7 +427,7 @@ class Club:
                 self._take(o["seat"], o["account"], "food", method, o["total"], order_id=o["id"])
                 self._after_payment(o)
                 return None
-            account = self.account(o["account"]) if o["account"] else self._new_guest()
+            account = self.account(o["account"]) if o["account"] else self._new_guest(o["seat"])
             self._set_order(o, state="served", account=account["id"])
             self._take(o["seat"], account["id"], "time", method, o["total"], minutes=o["minutes"], order_id=o["id"])
             self._credit(account["id"], o["minutes"] * 60)
@@ -470,24 +486,27 @@ class Club:
         else:
             self._touch(s["seat"])
 
-    def seat_guest(self, seat: int, minutes: int | None, method: str = "cash") -> str:
-        """Start a walk-in: a package up front, or postpaid when `minutes` is None. Returns the ticket."""
+    def sell_ticket(self, seat: int, minutes: int, method: str = "cash") -> str:
+        """Sell a package to a guest. Nothing starts yet: that is what the code is for, which this returns."""
         with self._tx():
             if self.live(self.check_seat(seat)):
                 raise Refused("seat_taken")
-            package = self.venue.package(minutes) if minutes is not None else None
-            if minutes is not None and not package:
+            package = self.venue.package(minutes)
+            if not package:
                 raise Refused("bad_order", 422)
-            guest = self._new_guest()
-            if package:
-                self._take(seat, guest["id"], "time", method, package["price"], minutes=minutes)
-                self._credit(guest["id"], minutes * 60)
-                self._sit(seat, self.account(guest["id"]))
-            else:
-                self._sit(seat, guest, mode="postpaid")
+            guest = self._new_guest(seat)
+            self._take(seat, guest["id"], "time", method, package["price"], minutes=minutes)
+            self._credit(guest["id"], minutes * 60)
+            self._overtake(seat)
             return guest["login"]
 
+    def seat_guest(self, seat: int) -> None:
+        """Start a walk-in who pays at the end, and so needs no ticket."""
+        with self._tx():
+            self._sit(seat, self._new_guest(seat), mode="postpaid")
+
     def seat_member(self, seat: int, account_id: int, postpaid: bool = False) -> None:
+        """Somebody the counter knows, or a guest with a ticket, without a password or code."""
         self._sit(seat, self.account(account_id), mode="postpaid" if postpaid else "prepaid")
 
     def sell_time(self, account_id: int, minutes: int, method: str) -> None:
@@ -540,7 +559,11 @@ class Club:
         self._stop_clock(s)  # so that time so far keeps the price of the old seat
         self._set(s, seat=to, away=0, per_hour=self.venue.zone_of(to).per_hour,
                   clock_from=self.now() if s["clock_from"] is not None else None)
-        self.db.execute("UPDATE orders SET seat = ? WHERE session = ? AND state IN ('new', 'preparing')", (to, s["id"]))
+        self.db.execute(
+            "UPDATE orders SET seat = ? WHERE session = ? AND (state IN ('new', 'preparing') OR (state = 'served' AND paid_at IS NULL))",
+            (to, s["id"]),
+        )
+        self.db.execute("UPDATE messages SET seat = ? WHERE session = ?", (to, s["id"]))
         self._touch(to)
 
     def settle(self, seat: int, method: str) -> int:
@@ -656,7 +679,6 @@ class Club:
         messages = self._all("SELECT * FROM messages WHERE session = ? ORDER BY id DESC LIMIT 30", s["id"]) if s else []
         return {
             "seat": seat,
-            "runs_server": seat in self.hosts,
             "session": self._session_view(s) if s else None,
             "orders": [self._order_view(o) for o in orders],
             "messages": [{k: m[k] for k in ("id", "at", "sender", "kind", "body")} for m in reversed(messages)],
@@ -667,7 +689,12 @@ class Club:
         unread: dict[int, list] = {}
         for m in self._all("SELECT * FROM messages WHERE sender = 'seat' AND seen = 0 ORDER BY id"):
             unread.setdefault(m["seat"], []).append({k: m[k] for k in ("id", "at", "kind", "body")})
-        known = {r["id"]: r for r in self._all("SELECT id, mac FROM seats")}
+        tickets = {  # sold and not in use, by seat. The last one sold counts.
+            a["login"][:-4]: {"code": a["login"], "account": a["id"], "left": a["balance"]}
+            for a in self._all(
+                "SELECT * FROM accounts WHERE kind = 'guest' AND balance > 0 AND id NOT IN (SELECT account FROM sessions WHERE ended_at IS NULL) ORDER BY id"
+            )
+        }
         orders = self._all(
             "SELECT * FROM orders WHERE state IN ('new', 'preparing') OR (state = 'served' AND paid_at IS NULL) ORDER BY id"
         )
@@ -676,9 +703,8 @@ class Club:
                 dummies.seat(self.venue, n, self.now()) if self.only not in (None, n) else {
                     "id": n,
                     "online": n in self.online,
-                    "can_wake": bool(n in known and known[n]["mac"]),
-                    "runs_server": n in self.hosts,
                     "session": self._session_view(live[n]) if n in live else None,
+                    "ticket": tickets.get(str(n)) if n not in live else None,
                     "unread": unread.get(n, []),
                 }
                 for n in self.venue.seats
@@ -756,24 +782,11 @@ class Club:
 
     # ---- seat PCs -------------------------------------------------------------------------
 
-    def report(self, seat: int, hostname: str, mac: str, version: str, games: list[str]) -> None:
-        known = [g["id"] for g in self.venue.games if g["id"] in games]
-        self.db.execute(
-            """INSERT INTO seats (id, hostname, mac, version, games) VALUES (?, ?, ?, ?, ?)
-               ON CONFLICT (id) DO UPDATE SET hostname = excluded.hostname, mac = excluded.mac, version = excluded.version, games = excluded.games""",
-            (seat, hostname[:64], mac[:17], version[:20], json.dumps(known)),
-        )
-        self.floor_changed = True
-
     def set_online(self, seat: int, online: bool) -> None:
         if online == (seat in self.online):
             return
         (self.online.add if online else self.online.discard)(seat)
         self.floor_changed = True
-        # A PC that drops out mid-session may have been unplugged or had the lock screen killed.
+        # A PC that drops out mid-session may have been unplugged.
         if not online and (s := self.live(seat)) and s["state"] in ("active", "paused"):
             self.alerts.append({"kind": "offline", "seat": seat})
-
-    def mac_of(self, seat: int) -> str | None:
-        row = self._one("SELECT mac FROM seats WHERE id = ?", self.check_seat(seat))
-        return row["mac"] if row else None

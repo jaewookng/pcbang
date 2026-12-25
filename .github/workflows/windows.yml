@@ -1,5 +1,5 @@
 # Tests everything, builds the installer and uses it on a fresh Windows machine. A version tag such as
-# v0.2.0 then publishes it, so that it can be downloaded without a GitHub account.
+# v0.3.0 then publishes it, so that it can be downloaded without a GitHub account.
 name: Windows app
 
 on:

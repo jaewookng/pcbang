@@ -59,8 +59,10 @@ def _arrive(club: Club, accounts: dict, seat: int, who: str | None, minutes: int
     if who:
         club.sell_time(accounts[who], minutes, method)
         club.seat_member(seat, accounts[who])
+    elif minutes:
+        club.use_ticket(seat, club.sell_ticket(seat, minutes, method))
     else:
-        club.seat_guest(seat, minutes, method)
+        club.seat_guest(seat)
 
 
 def _eat(club: Club, seat: int, items: dict, steps: int, paid: bool, ago: int) -> None:

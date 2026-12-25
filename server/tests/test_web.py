@@ -10,8 +10,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from pcbang import demo
-from pcbang.web import create_app, set_staff_password, wake
-from pcbang.club import Refused
+from pcbang.web import counter_pin, create_app, set_staff_password
 
 
 @pytest.fixture
@@ -59,7 +58,7 @@ def test_everything_at_the_counter_needs_staff(app):
 
 def test_everything_at_a_seat_needs_pairing(app):
     outsider = TestClient(app)
-    open_routes = {"/api/seat/pair", "/api/seat/staff"}
+    open_routes = {"/api/seat/pair"}
     for path in (r.path for r in app.routes if getattr(r, "path", "").startswith("/api/seat/") and r.path not in open_routes):
         assert outsider.post(path, json={}, headers={"X-Seat": "1"}).status_code == 401, path
         assert outsider.post(path + "?as=1", json={}).status_code == 401, path
@@ -91,12 +90,11 @@ def test_guessing_the_counter_password_is_slowed_down(app, clock):
     assert client.post("/api/counter/sign-in", json={"password": "counter-pass"}).status_code == 200
 
 
-def test_guessing_tickets_is_slowed_down(pair, club):
-    seat, ticket = pair(1), club.seat_guest(2, 60)
-    club.leave(2)
+def test_guessing_codes_is_slowed_down(pair, club):
+    seat, code = pair(1), club.sell_ticket(1, 60)
     for _ in range(5):
         assert seat.post("/api/seat/ticket", json={"ticket": "000000"}).status_code == 401
-    assert seat.post("/api/seat/ticket", json={"ticket": ticket}).status_code == 429
+    assert seat.post("/api/seat/ticket", json={"ticket": code}).status_code == 429
 
 
 def test_pairing_code_expires_and_repairing_replaces_the_old_pc(app, counter, pair, clock):
@@ -125,11 +123,11 @@ def test_new_staff_password_signs_everyone_out(counter, club):
 
 
 def test_an_evening_end_to_end(counter, pair, club, clock):
-    """Join, buy time at the lock screen, order ramen, get it, leave: both screens follow along."""
+    """Join, buy time at the sign-in screen, order ramen, get it, leave: both screens follow along."""
     seat = pair(3)
     with counter.websocket_connect("/ws/counter") as floor, seat.websocket_connect("/ws/seat") as screen:
         assert next_of(screen, "venue")["name"]["en"] == "Test"
-        assert next_of(screen, "seat") == {"seat": 3, "runs_server": False, "session": None, "orders": [], "messages": []}
+        assert next_of(screen, "seat") == {"seat": 3, "session": None, "orders": [], "messages": []}
         assert seat.post("/api/seat/join", json={"login": "Mina", "password": "ramen123", "name": "Mina"}).status_code == 200
         no_time = seat.post("/api/seat/sign-in", json={"login": "mina", "password": "ramen123"})
         assert (no_time.status_code, no_time.json()) == (409, {"error": "no_time"})
@@ -166,42 +164,11 @@ def test_malformed_orders(pair, club, mina, body):
     assert pair(1).post("/api/seat/food", json=body).status_code == 422
 
 
-def test_commands_reach_only_their_seat(counter, pair):
-    one, two = pair(1), pair(2)
-    assert counter.post("/api/counter/seats/1/power", json={"do": "restart"}).json() == {"error": "seat_offline"}
-    with one.websocket_connect("/ws/seat") as a, two.websocket_connect("/ws/seat") as b:
-        next_of(a, "seat"), next_of(b, "seat")
-        assert counter.post("/api/counter/seats/1/power", json={"do": "restart"}).status_code == 200
-        assert next_of(a, "command") == "restart"
-        assert two.post("/api/seat/call").status_code == 200
-        assert b.receive_json()["type"] == "seat"  # and no command before it
-
-
-def test_the_seat_on_the_server_pc_is_marked(app, counter, pair):
-    here = TestClient(app, client=("testserver", 50000), cookies=pair(2).cookies)
-    with pair(1).websocket_connect("/ws/seat") as one, here.websocket_connect("/ws/seat") as two:
-        assert [next_of(ws, "seat")["runs_server"] for ws in (one, two)] == [False, True]
-        with counter.websocket_connect("/ws/counter") as floor:
-            assert [s["id"] for s in next_of(floor, "floor")["seats"] if s["runs_server"]] == [2]
-
-
 def test_sold_out_reaches_the_seats(counter, pair):
     with pair(1).websocket_connect("/ws/seat") as ws:
         assert next_of(ws, "sold_out") == []
         counter.post("/api/counter/menu/cola", json={"sold_out": True})
         assert next_of(ws, "sold_out") == ["cola"]
-
-
-def test_reported_games_are_limited_to_the_catalogue(pair, club):
-    pair(1).post("/api/seat/report", json={"hostname": "PC-01", "mac": "00:11:22:33:44:55", "games": ["lol", "solitaire"]})
-    row = club.db.execute("SELECT * FROM seats").fetchone()
-    assert (row["hostname"], row["games"], club.mac_of(1)) == ("PC-01", '["lol"]', "00:11:22:33:44:55")
-
-
-@pytest.mark.parametrize("mac", [None, "", "00:11", "zz:zz:zz:zz:zz:zz"])
-def test_waking_needs_an_address(mac):
-    with pytest.raises(Refused, match="cannot_wake"):
-        wake(mac)
 
 
 def test_pages_are_locked_down(app):
@@ -288,35 +255,107 @@ def alone(club, monkeypatch):
     """Seat 4 is real and runs the server. The others are only for show."""
     monkeypatch.setattr("pcbang.web.CLOCK_JUMP", 10**9)
     club.only = 4
-    set_staff_password(club, "4821")
     return create_app(club, address=lambda: "http://192.168.0.10:8787")
 
 
+HERE = {"base_url": "http://127.0.0.1:8787", "client": ("127.0.0.1", 50000)}
+IPAD = {"base_url": "http://192.168.0.10:8787", "client": ("192.168.0.55", 50000)}
+
+
+def socket(client, path):
+    """The test client would open every socket at its own made-up address."""
+    return client.websocket_connect(f"ws://{client.base_url.netloc.decode()}{path}")
+
+
 def test_the_only_seat_is_the_pc_that_runs_the_server(alone):
-    with TestClient(alone, client=("127.0.0.1", 50000)) as here:
-        with here.websocket_connect("/ws/seat") as ws:
-            view = next_of(ws, "seat")
-            assert view["seat"] == 4 and not view["runs_server"], "it may be turned off without a warning about others"
+    with TestClient(alone, **HERE) as here:
+        assert here.get("/api/ping").json()["only"] == 4, "the app tells its own server from any other by this"
+        with socket(here, "/ws/seat") as ws:
+            assert next_of(ws, "seat")["seat"] == 4
             assert next_of(ws, "beat") == "http://192.168.0.10:8787"
         assert here.post("/api/seat/call").status_code == 200
-    ipad = TestClient(alone, client=("192.168.0.55", 50000))
-    assert ipad.post("/api/seat/call").status_code == 401
-    with pytest.raises(WebSocketDisconnect), ipad.websocket_connect("/ws/seat") as ws:
+
+
+# The second one: a web page that points its own name at the PC, and so gets to it from the PC itself.
+@pytest.mark.parametrize("who", [IPAD, {**HERE, "base_url": "http://evil.example:8787"}])
+def test_nobody_else_is_the_seat_or_sees_the_pin(alone, who):
+    other = TestClient(alone, **who)
+    assert other.post("/api/seat/call").status_code == 401
+    with pytest.raises(WebSocketDisconnect), socket(other, "/ws/seat") as ws:
         ws.receive_json()
 
 
+def test_the_counter_opens_with_the_pin_on_the_seats_screen(alone, club):
+    set_staff_password(club, "from-an-older-version")
+    with TestClient(alone, **HERE) as here, socket(here, "/ws/seat") as ws:
+        pin = next_of(ws, "pin")
+    assert re.fullmatch(r"\d{6}", pin)
+    ipad = TestClient(alone, **IPAD)
+    assert ipad.post("/api/counter/sign-in", json={"password": "from-an-older-version"}).json() == {"error": "wrong_pin"}
+    assert ipad.post("/api/counter/sign-in", json={"password": pin}).status_code == 200
+    assert counter_pin(club) == pin and ipad.get("/api/counter/members").status_code == 200, "it stays the same"
+    set_staff_password(club, "something-else")
+    assert counter_pin(club) != "something-else"
+    assert ipad.post("/api/counter/sign-in", json={"password": counter_pin(club)}).status_code == 200
+
+
+def test_the_pin_is_gone_while_a_counter_is_open(alone, club):
+    pin = counter_pin(club)
+    with TestClient(alone, **HERE) as here:
+        here.post("/api/counter/sign-in", json={"password": pin})
+        with socket(here, "/ws/seat") as seat:
+            assert next_of(seat, "pin") == pin
+            with socket(here, "/ws/counter"):
+                assert next_of(seat, "pin") is None
+                with socket(here, "/ws/counter"):
+                    pass
+                with socket(here, "/ws/seat") as reloaded:
+                    assert next_of(reloaded, "pin") is None, "one counter is still open"
+            while not (shown := next_of(seat, "pin")):
+                pass
+            assert shown == pin
+
+
+def test_a_guest_from_the_sale_to_the_last_minute(alone, club, clock):
+    """The counter sells an hour, the label says the code, and typing it in starts the clock."""
+    with TestClient(alone, **HERE) as here:
+        here.post("/api/counter/sign-in", json={"password": counter_pin(club)})
+        with socket(here, "/ws/counter") as floor, socket(here, "/ws/seat") as screen:
+            code = here.post("/api/counter/seats/4/guest", json={"minutes": 60, "method": "card"}).json()["ticket"]
+            while not (ticket := next_of(floor, "floor")["seats"][3]["ticket"]):
+                pass
+            assert ticket == {"code": code, "account": ticket["account"], "left": 3600}
+            assert here.post("/api/seat/ticket", json={"ticket": code[1:]}).status_code == 200
+            while not (session := next_of(screen, "seat")["session"]):
+                pass
+            assert (session["ticket"], session["left"]) == (code, 3600)
+            assert here.post("/api/counter/seats/4/guest", json={"minutes": 60}).json() == {"error": "seat_taken"}
+        clock.forward(minutes=60)
+        club.tick()
+        clock.forward(minutes=3)
+        club.tick()
+        assert here.post("/api/seat/ticket", json={"ticket": code}).json() == {"error": "no_time"}
+        assert here.post("/api/counter/seats/4/guest", json={"minutes": None}).json() == {}
+        assert club.seat_view(4)["session"]["mode"] == "postpaid"
+
+
+def test_many_seats_show_no_pin(pair):
+    with pair(1).websocket_connect("/ws/seat") as ws:
+        assert [ws.receive_json()["type"] for _ in range(3)] == ["venue", "sold_out", "seat"]
+
+
 def test_seats_for_show_look_real_but_nothing_happens_there(alone, club, clock):
-    with TestClient(alone, client=("192.168.0.55", 50000)) as ipad:
-        ipad.post("/api/counter/sign-in", json={"password": "4821"})
-        with ipad.websocket_connect("/ws/counter") as ws:
+    with TestClient(alone, **IPAD) as ipad:
+        ipad.post("/api/counter/sign-in", json={"password": counter_pin(club)})
+        with socket(ipad, "/ws/counter") as ws:
             real, *show = sorted(next_of(ws, "floor")["seats"], key=lambda s: s["id"] != 4)
             assert real["id"] == 4 and "for_show" not in real and all(s["for_show"] for s in show)
-        for path, body in [("guest", {"minutes": 60}), ("pause", None), ("say", {"body": "Hi"}), ("power", {"do": "shutdown"})]:
+        for path, body in [("guest", {"minutes": 60}), ("pause", None), ("say", {"body": "Hi"})]:
             assert ipad.post(f"/api/counter/seats/1/{path}", json=body).json() == {"error": "for_show"}
-        assert ipad.post("/api/counter/seats/4/guest", json={"minutes": 60}).status_code == 200
+        assert ipad.post("/api/counter/seats/4/guest", json={"minutes": None}).status_code == 200
         assert ipad.post("/api/counter/seats/4/move", json={"to": 1}).json() == {"error": "for_show"}
         clock.forward(minutes=40 * 24 * 60)
-        assert ipad.get("/api/counter/members").status_code == 200, "nobody types the password every evening at home"
+        assert ipad.get("/api/counter/members").status_code == 200, "nobody types the PIN every evening at home"
 
 
 def test_the_floor_moves_on_by_itself(alone, club, clock):

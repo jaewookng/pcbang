@@ -1,21 +1,31 @@
 <script lang="ts">
-  // The strip that stays on top of the game. In the app it is a small window of its own; in a
-  // browser it sits in the corner where that window would be.
+  // The strip that stays on top of the game. In the app the whole window shrinks to it; in a browser it
+  // sits in the corner where that window would be.
   import { BellRing, Maximize2 } from '@lucide/svelte'
   import Digits from '../lib/Digits.svelte'
-  import { countdown } from '../lib/format'
+  import { countdown, money } from '../lib/format'
   import { t } from '../lib/i18n.svelte'
+  import { clock } from '../lib/line.svelte'
   import { inShell, shell } from '../lib/shell'
   import TimeBar from '../lib/TimeBar.svelte'
   import { leftOf, playedOf, shareOf, toneOf } from '../lib/time'
-  import type { Order, Session } from '../lib/types'
+  import type { SeatView } from '../lib/types'
 
-  type Props = { seat: number; session: Session; orders: Order[]; act: (path: string) => Promise<boolean>; home: () => void }
-  let { seat, session, orders, act, home }: Props = $props()
+  type Props = { view: SeatView; act: (path: string) => Promise<boolean>; home: () => void }
+  let { view, act, home }: Props = $props()
 
-  const prepaid = $derived(session.mode === 'prepaid')
-  const tone = $derived(toneOf(session))
-  const cooking = $derived(orders.some((o) => o.kind === 'food' && o.state === 'preparing'))
+  const session = $derived(view.session)
+  const prepaid = $derived(session?.mode === 'prepaid')
+  const tone = $derived(session ? toneOf(session) : 'plain')
+  const cooking = $derived(view.orders.some((o) => o.kind === 'food' && o.state === 'preparing'))
+
+  const shown = $derived.by(() => {
+    if (!session) return { note: t('seat_free') }
+    if (session.state === 'expired') return { time: countdown((session.hold_until ?? 0) - clock.now), note: t('time_is_up') }
+    if (session.state === 'settling') return { due: money(session.due), note: t('pay_at_counter') }
+    const note = session.away ? t('away') : session.state === 'paused' ? t('paused') : cooking ? t('state_preparing') : t(prepaid ? 'time_left' : 'time_played')
+    return { time: countdown(prepaid ? leftOf(session) : playedOf(session)), note }
+  })
   let called = $state(false)
 
   /** The strip may be over something the customer needs, so it can be pushed aside. */
@@ -27,11 +37,11 @@
 {#if !inShell}<p class="game muted">{t('game_here')}</p>{/if}
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class={['dock', tone, { browser: !inShell }]} onpointerdown={grab}>
-  <p class="sign seat">{seat}</p>
+  <p class="sign seat">{view.seat}</p>
   <div class="time">
-    <p class="sign"><Digits value={countdown(prepaid ? leftOf(session) : playedOf(session))} /></p>
-    {#if prepaid}<TimeBar share={shareOf(session)} {tone} />{/if}
-    <p class="muted">{cooking ? t('state_preparing') : session.state === 'paused' ? t('paused') : t(prepaid ? 'time_left' : 'time_played')}</p>
+    {#if shown.time}<p class="sign"><Digits value={shown.time} /></p>{:else if shown.due}<p class="sign">{shown.due}</p>{/if}
+    {#if session && prepaid && tone !== 'over'}<TimeBar share={shareOf(session)} {tone} />{/if}
+    <p class="muted">{shown.note}</p>
   </div>
   <button aria-label={t('call_staff')} title={t('call_staff')} disabled={called} onclick={async () => (called = await act('call'))}><BellRing size={18} /></button>
   <button aria-label={t('open_home')} title={t('open_home')} onclick={home}><Maximize2 size={18} /></button>
@@ -84,9 +94,12 @@
   .low .time .sign {
     color: var(--signal);
   }
+  .over .time .sign {
+    color: var(--stop);
+  }
   .muted {
     font-size: 12px;
-    line-height: 1;
+    line-height: 1.1;
   }
   button {
     display: grid;

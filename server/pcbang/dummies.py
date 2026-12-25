@@ -24,9 +24,8 @@ def seat(venue: Venue, n: int, now: int) -> dict:
     return {
         "id": n,
         "online": not off,
-        "can_wake": False,
-        "runs_server": False,
         "session": None if off else _session(venue, n, now),
+        "ticket": None,
         "unread": [],
         "for_show": True,
     }
@@ -38,7 +37,7 @@ def _session(venue: Venue, n: int, now: int) -> dict | None:
     lengths = sorted(p["minutes"] for p in venue.packages if p["minutes"] < TURN) or [60]
     bought = luck.choice(lengths + lengths[1:])  # short stays are rarer
     arrived = luck.randrange(TURN - bought)
-    member, ticket, away = luck.random() < 0.6, str(luck.randrange(100_000, 1_000_000)), luck.random() < 0.08
+    member, ticket, away = luck.random() < 0.6, f"{n}{luck.randrange(10_000):04}", luck.random() < 0.08
     if not arrived <= minute < arrived + bought:
         return None
     started = (now // 60 - (minute - arrived)) * 60

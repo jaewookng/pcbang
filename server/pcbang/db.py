@@ -8,9 +8,9 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
   id INTEGER PRIMARY KEY,
   kind TEXT NOT NULL CHECK (kind IN ('member', 'guest')),
-  login TEXT NOT NULL UNIQUE,            -- a member's ID, or a guest's ticket number
+  login TEXT NOT NULL UNIQUE,            -- a member's ID, or the code on a guest's ticket
   name TEXT NOT NULL,
-  secret TEXT,                           -- password hash; a guest signs in with the ticket alone
+  secret TEXT,                           -- password hash; a guest signs in with the code alone
   balance INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0),  -- seconds of prepaid time
   created_at INTEGER NOT NULL
 );
@@ -83,11 +83,6 @@ CREATE TABLE IF NOT EXISTS messages (
   seen INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS messages_by_seat ON messages(seat, id);
-CREATE TABLE IF NOT EXISTS seats (
-  id INTEGER PRIMARY KEY,
-  hostname TEXT, mac TEXT, version TEXT,
-  games TEXT NOT NULL DEFAULT '[]'       -- ids of the games found on this PC
-);
 CREATE TABLE IF NOT EXISTS sold_out (item TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS tokens (
   hash TEXT PRIMARY KEY,

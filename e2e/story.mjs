@@ -37,6 +37,7 @@ const problems = []
 /** Every screen gets a browser profile of its own, as if it were another PC. */
 async function open(path, options) {
   const context = await (options.hasTouch ? safari : browser).newContext({ locale: 'en-US', ...options })
+  await context.addInitScript(() => (window.print = () => (window.printed = true))) // the real one waits for somebody
   const page = await context.newPage()
   page.setDefaultTimeout(8000)
   page.on('pageerror', (e) => problems.push(`${path}: ${e.stack}`))
@@ -169,6 +170,13 @@ try {
   await three.getByText('This seat is free').waitFor()
   step('paused, resumed, moved from 3 to 5')
 
+  const asMember = async (at) => {
+    await at.getByRole('tab', { name: 'Member' }).click()
+    await at.getByPlaceholder('Member ID').fill('mina')
+    await at.getByPlaceholder('Password').fill('ramen123')
+    await at.keyboard.press('Enter')
+  }
+
   await tab('Menu').tap()
   await counter.getByRole('switch', { name: /Fries/ }).tap()
   await five.getByRole('button', { name: 'Order food' }).click()
@@ -179,13 +187,9 @@ try {
   await five.getByText(/stay on your account/).waitFor()
   await five.locator('main').getByRole('button', { name: 'End session' }).click()
   await five.getByText('This seat is free').waitFor()
-  await three.getByPlaceholder('Member ID').fill('mina')
-  await three.getByPlaceholder('Password').fill('ramen123')
-  await three.keyboard.press('Enter')
+  await asMember(three)
   await three.locator('.signs .board').first().waitFor()
-  await five.getByPlaceholder('Member ID').fill('mina')
-  await five.getByPlaceholder('Password').fill('ramen123')
-  await five.keyboard.press('Enter')
+  await asMember(five)
   await five.getByText('You are still signed in at seat 3').waitFor()
   await five.getByRole('button', { name: 'Move here' }).click()
   await five.locator('.signs .board').first().waitFor()
@@ -208,16 +212,33 @@ try {
   await tile(3).tap()
   await slip.getByRole('button', { name: /1 h/ }).tap()
   await slip.getByRole('button', { name: 'Card' }).tap()
-  const ticket = (await slip.getByText(/Guest \d{6}/).textContent()).match(/\d{6}/)[0]
-  await three.getByText(`Ticket ${ticket}`).waitFor()
+  const label = await slip.getByRole('img', { name: /^Seat 3, Code \d{4}, 1 h$/ }).getAttribute('aria-label')
+  const digits = label.match(/\d{4}/)[0]
+  await tile(3).getByText(digits).waitFor()
+  await slip.getByRole('button', { name: 'Print label' }).tap()
+  await counter.waitForFunction(() => window.printed)
+  await counter.emulateMedia({ media: 'print' })
+  const paper = () => [...document.querySelectorAll('#app > *')].filter((e) => e.checkVisibility()).map((e) => e.firstElementChild.ariaLabel)
+  assert.deepEqual(await counter.evaluate(paper), [label])
+  await counter.emulateMedia({ media: null })
+  step('an hour sold: its code is on the counter and all that is printed, and nothing has started yet')
+
+  const typeCode = async (typed) => {
+    await three.getByLabel('Code', { exact: true }).fill(typed)
+    await three.keyboard.press('Enter')
+  }
+  await typeCode(digits === '0000' ? '1111' : '0000')
+  await three.getByText('This code does not work').waitFor()
+  await typeCode(digits)
+  await three.getByText(`Code 3-${digits}`).waitFor()
+  await slip.getByText(`Guest 3-${digits}`).waitFor()
   await slip.getByRole('button', { name: 'End session' }).tap()
   await counter.locator('dialog').getByRole('button', { name: 'End session' }).tap()
   await three.getByText('This seat is free').waitFor()
-  await three.getByRole('tab', { name: 'Guest' }).click()
-  await three.getByPlaceholder('Ticket number').fill(ticket)
-  await three.keyboard.press('Enter')
-  await three.getByText(`Ticket ${ticket}`).waitFor()
-  step('guest ended early and came back with the ticket')
+  await slip.getByRole('img', { name: `Seat 3, Code ${digits}` }).waitFor()
+  await typeCode(`3-${digits}`)
+  await three.getByText(`Code 3-${digits}`).waitFor()
+  step('the code opened the seat, and once more after the session had ended early')
 
   await tab('Members').tap()
   await counter.getByPlaceholder('Name or ID').fill('min')
@@ -239,7 +260,8 @@ try {
   step('sales add up, and a void takes the money back out')
 
   await counter.reload()
-  if (await counter.evaluate(() => 'AudioContext' in window)) await counter.getByRole('button', { name: 'Tap here to hear' }).tap() // WebKit on Windows is mute
+  // Some browsers need no touch for sound or have none, and then the button is gone before anyone can tap it.
+  await counter.getByRole('button', { name: 'Tap here to hear' }).tap({ timeout: 3000 }).catch(() => {})
   await counter.locator('.silent').waitFor({ state: 'detached' })
   await tile(3).tap()
   await slip.getByText('Sell time').waitFor()

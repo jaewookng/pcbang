@@ -1,4 +1,6 @@
+import re
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 
@@ -6,7 +8,7 @@ from pcbang import db
 from pcbang.club import Club, Refused
 from pcbang.venue import parse
 
-from .conftest import RAW
+from .conftest import RAW, seat_with_code
 
 
 def refused(code):
@@ -120,32 +122,103 @@ def test_one_session_per_member_and_moving_by_signing_in(club, clock, mina):
 def test_seat_and_account_are_unique_even_past_the_rules(club, mina):
     club.sign_in(1, "mina", "ramen123")
     row = "INSERT INTO sessions (seat, account, mode, state, per_hour, started_at) VALUES (?, ?, 'prepaid', 'active', 1, 1)"
-    for seat, account in ((1, club._new_guest()["id"]), (2, mina)):
+    for seat, account in ((1, club._new_guest(1)["id"]), (2, mina)):
         with pytest.raises(sqlite3.IntegrityError):
             club.db.execute(row, (seat, account))
 
 
 def test_taken_and_unknown_seats(club, mina):
-    club.seat_guest(1, 60)
+    seat_with_code(club, 1)
     with refused("seat_taken"):
         club.sign_in(1, "mina", "ramen123")
     with refused("seat_taken"):
-        club.seat_guest(1, None)
+        club.seat_guest(1)
+    with refused("seat_taken"):
+        club.sell_ticket(1, 60)
     with refused("no_such_seat"):
         club.sign_in(99, "mina", "ramen123")
-    club.seat_guest(2, 60)
+    with refused("no_such_seat"):
+        club.sell_ticket(99, 60)
+    seat_with_code(club, 2)
     with refused("seat_taken"):
         club.move(1, 2)
 
 
-def test_guest_ticket_can_be_used_again(club, clock):
-    ticket = club.seat_guest(1, 60, "cash")
+def ticket_at(club, seat):
+    return club.floor_view()["seats"][seat - 1]["ticket"]
+
+
+def test_a_sold_code_belongs_to_its_seat_and_starts_nothing_yet(club, clock, mina):
+    club.ask_for_time(3, 180, "cash")  # at the seat, but then they came to the counter
+    code = club.sell_ticket(3, 60, "card")
+    assert re.fullmatch(r"3\d{4}", code)
+    assert ticket_at(club, 3) == {"code": code, "account": club.account(mina)["id"] + 1, "left": 3600}
+    assert [ticket_at(club, n) for n in (1, 2, 4, 5)] == [None] * 4
+    assert amounts(club)[1:] == [("time", "card", 1500, 60)]
+    assert club.seat_view(3) == {"seat": 3, "session": None, "orders": [], "messages": []}, "the seat's screen must not tell"
+    clock.forward(minutes=500)
+    club.use_ticket(3, code)
+    assert left(club, 3) == 3600 and club.seat_view(3)["session"]["ticket"] == code and ticket_at(club, 3) is None
+
+
+@pytest.mark.parametrize("typed", ["{0}-{1}", "{0}{1}", "{1}", " {0} {1} ", "#{1}"])
+def test_ways_to_type_a_code(club, typed):
+    code = club.sell_ticket(3, 60)
+    club.use_ticket(3, typed.format(code[:1], code[1:]))
+    club.step_away(3)
+    with refused("wrong_ticket"):
+        club.come_back(3, "0000" if code[1:] != "0000" else "1111")
+    club.come_back(3, typed.format(code[:1], code[1:]))
+    assert not club.seat_view(3)["session"]["away"]
+
+
+def test_a_code_can_be_used_again_and_at_another_seat(club, clock):
+    code = seat_with_code(club, 1)
     clock.forward(minutes=20)
     club.leave(1)
-    club.use_ticket(3, f" {ticket[:3]} {ticket[3:]} ")
-    assert left(club, 3) == 40 * 60
+    assert ticket_at(club, 1)["left"] == 40 * 60
     with refused("wrong_ticket"):
-        club.use_ticket(2, "")
+        club.use_ticket(3, code[1:])  # without the seat it was sold for
+    club.use_ticket(3, code)
+    assert left(club, 3) == 40 * 60
+    for nothing in ("", " ", "-"):
+        with refused("wrong_ticket"):
+            club.use_ticket(2, nothing)
+
+
+def test_the_last_code_sold_for_a_seat_is_the_one_on_show(club):
+    first, second = club.sell_ticket(1, 60), club.sell_ticket(1, 180)
+    assert ticket_at(club, 1)["code"] == second
+    club.void(club.sales(club.business_day())["rows"][0]["id"])
+    assert ticket_at(club, 1)["code"] == first
+    club.use_ticket(1, first)
+    assert left(club, 1) == 3600
+
+
+def test_codes_in_use_are_never_given_out_twice_and_used_ones_go_round(club, clock, monkeypatch):
+    draws = []
+    monkeypatch.setattr("pcbang.club.secrets", SimpleNamespace(randbelow=lambda _: draws.pop(0)))
+    draws += [7]
+    assert club.sell_ticket(1, 60) == "10007"
+    draws += [7, 7, 8]  # still has its hour
+    assert club.sell_ticket(1, 60) == "10008"
+    club.use_ticket(1, "0007")
+    clock.forward(minutes=60)
+    club.tick()
+    draws += [7, 9]  # held for a moment more, in case they add time
+    assert club._new_guest(1)["login"] == "10009"
+    clock.forward(minutes=3)
+    club.tick()
+    draws += [7]
+    assert club.sell_ticket(1, 180) == "10007"
+    club.use_ticket(1, "0007")
+    assert left(club, 1) == 180 * 60 and len(amounts(club)) == 3
+
+
+def test_the_counter_can_start_a_guest_without_the_code(club):
+    club.sell_ticket(2, 60)
+    club.seat_member(2, ticket_at(club, 2)["account"])
+    assert left(club, 2) == 3600
 
 
 def test_stepping_away_needs_the_password_to_come_back(club, clock, mina):
@@ -156,10 +229,7 @@ def test_stepping_away_needs_the_password_to_come_back(club, clock, mina):
     clock.forward(minutes=5)
     club.come_back(1, "ramen123")
     assert left(club, 1) == 55 * 60  # the clock keeps running
-    ticket = club.seat_guest(2, 60)
-    club.step_away(2)
-    club.come_back(2, ticket)
-    club.seat_guest(3, None)
+    club.seat_guest(3)
     with refused("no_ticket"):
         club.step_away(3)
 
@@ -179,13 +249,13 @@ def test_joining_checks(club, mina, login, password, name, code):
 
 @pytest.mark.parametrize("minutes, seconds, charge", [(0, 0, 1000), (0, 1, 1000), (40, 0, 1000), (40, 1, 1300), (60, 0, 1500), (60, 1, 1800), (125, 0, 3300)])
 def test_postpaid_charges_started_blocks(club, clock, minutes, seconds, charge):
-    club.seat_guest(1, None)
+    club.seat_guest(1)
     clock.forward(minutes, seconds)
     assert club.seat_view(1)["session"]["charge"] == charge
 
 
 def test_postpaid_move_charges_each_seat_at_its_own_price(club, clock):
-    club.seat_guest(1, None)  # 1500 an hour
+    club.seat_guest(1)  # 1500 an hour
     clock.forward(minutes=60)
     club.move(1, 4)  # 3000 an hour
     clock.forward(minutes=60)
@@ -193,7 +263,7 @@ def test_postpaid_move_charges_each_seat_at_its_own_price(club, clock):
 
 
 def test_postpaid_pause_is_free(club, clock):
-    club.seat_guest(1, None)
+    club.seat_guest(1)
     clock.forward(minutes=60)
     club.pause(1)
     clock.forward(minutes=60)
@@ -201,7 +271,7 @@ def test_postpaid_pause_is_free(club, clock):
 
 
 def test_postpaid_leaves_by_paying(club, clock):
-    club.seat_guest(1, None)
+    club.seat_guest(1)
     clock.forward(minutes=60)
     club.leave(1)
     assert club.live(1)["state"] == "settling"
@@ -212,7 +282,7 @@ def test_postpaid_leaves_by_paying(club, clock):
 
 
 def test_reopening_a_seat_that_was_about_to_pay(club, clock):
-    club.seat_guest(1, None)
+    club.seat_guest(1)
     clock.forward(minutes=60)
     club.leave(1)
     club.resume(1)
@@ -356,7 +426,7 @@ def test_totals_and_free_time(club, clock, mina):
     club.sign_in(1, "mina", "ramen123")
     club.pay_order(club.order_food(1, {"ramen": 1}, "cash"), "cash")
     club.give_time(mina, 30)
-    club.seat_guest(2, None)
+    club.seat_guest(2)
     clock.forward(minutes=60)
     club.settle(2, "cash")
     t = club.totals(club.business_day())
@@ -388,7 +458,7 @@ def test_void_reopens_a_food_bill(club, mina):
 
 
 def test_a_failed_sale_leaves_no_trace(club, clock):
-    club.seat_guest(1, None)
+    club.seat_guest(1)
     account = club.live(1)["account"]
     with refused("postpaid_session"):
         club.sell_time(account, 60, "cash")
@@ -412,8 +482,8 @@ def test_messages_and_calls(club, mina):
     assert club.floor_view()["seats"][0]["unread"] == []
     assert len(club.seat_view(1)["messages"]) == 3
     club.leave(1)
-    ticket = club.seat_guest(1, 60)
-    assert ticket and club.seat_view(1)["messages"] == []  # the next customer does not see them
+    seat_with_code(club, 1)
+    assert club.seat_view(1)["messages"] == []  # the next customer does not see them
 
 
 # ---- restarts ----
@@ -422,7 +492,7 @@ def test_messages_and_calls(club, mina):
 def test_restart_keeps_sessions_and_does_not_charge_for_downtime(tmp_path, clock):
     path = str(tmp_path / "pcbang.db")
     club = Club(parse(RAW), db.connect(path), clock)
-    club.seat_guest(1, 60)
+    seat_with_code(club, 1)
     clock.forward(minutes=10)
     club.tick()  # last heartbeat
     club.db.close()
@@ -434,7 +504,7 @@ def test_restart_keeps_sessions_and_does_not_charge_for_downtime(tmp_path, clock
 def test_quick_restart_changes_nothing(tmp_path, clock):
     path = str(tmp_path / "pcbang.db")
     club = Club(parse(RAW), db.connect(path), clock)
-    club.seat_guest(1, 60)
+    seat_with_code(club, 1)
     clock.forward(minutes=10)
     club.tick()
     club.db.close()
@@ -446,7 +516,7 @@ def test_quick_restart_changes_nothing(tmp_path, clock):
 @pytest.mark.parametrize("jump", [3600, -3600])
 def test_a_clock_that_was_set_costs_and_gives_nothing(club, clock, mina, jump):
     club.sign_in(1, "mina", "ramen123")
-    club.seat_guest(4, None)
+    club.seat_guest(4)
     clock.forward(minutes=20)
     before = [club.seat_view(n)["session"] for n in (1, 4)]
     clock.forward(seconds=jump)
@@ -461,9 +531,32 @@ def test_a_clock_that_was_set_costs_and_gives_nothing(club, clock, mina, jump):
 def test_a_clock_set_back_while_the_server_was_off(tmp_path, clock):
     path = str(tmp_path / "pcbang.db")
     club = Club(parse(RAW), db.connect(path), clock)
-    club.seat_guest(1, 60)
+    seat_with_code(club, 1)
     clock.forward(minutes=10)
     club.tick()
     club.db.close()
     clock.forward(minutes=-300)
     assert Club(parse(RAW), db.connect(path), clock).seat_view(1)["session"]["left"] == 50 * 60
+
+
+def test_whoever_sat_at_the_real_seat_comes_along_when_its_number_changes(tmp_path, clock):
+    path = str(tmp_path / "pcbang.db")
+    club = Club(parse(RAW), db.connect(path), clock, only=1)
+    account = club.join("mina", "ramen123", "Mina")
+    club.sell_time(account, 60, "card")
+    club.sign_in(1, "mina", "ramen123")
+    eaten, coming = club.order_food(1, {"ramen": 1}, "cash"), club.order_food(1, {"cola": 1}, "cash")
+    club.advance_order(eaten)
+    club.advance_order(eaten)
+    club.say(1, "seat", "Hi")
+    club.db.close()
+    for _ in range(2):  # and the next start changes nothing more
+        again = Club(parse(RAW), db.connect(path), clock, only=3)
+        view = again.seat_view(3)
+        assert (view["session"]["name"], view["session"]["left"], view["session"]["due"]) == ("Mina", 3600, 6000)
+        assert {o["id"]: o["state"] for o in view["orders"]} == {eaten: "served", coming: "new"}
+        assert [m["body"] for m in view["messages"]] == ["Hi"]
+        floor = again.floor_view()
+        assert {o["seat"] for o in floor["orders"]} == {3} and "for_show" in floor["seats"][0]
+        assert [u["body"] for u in floor["seats"][2]["unread"]] == ["Hi"]
+        again.db.close()

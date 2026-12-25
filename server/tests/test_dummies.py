@@ -3,12 +3,14 @@ from pathlib import Path
 from pcbang import dummies
 from pcbang.venue import load
 
+from .conftest import seat_with_code
+
 VENUE = load(Path(__file__).parent.parent / "venue.toml")
 START = 1_800_000_000
 
 
 def test_they_have_everything_a_real_seat_has(club):
-    club.seat_guest(1, 60)
+    seat_with_code(club, 1)
     real = club.floor_view()["seats"][0]
     show = next(s for s in (dummies.seat(VENUE, n, START) for n in VENUE.seats) if s["session"])
     assert set(show) == {*real, "for_show"} and set(show["session"]) == set(real["session"])

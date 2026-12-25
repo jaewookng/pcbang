@@ -4,25 +4,17 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
  *  same screens work there for the counter, for trying things out and for development. */
 export const inShell = isTauri()
 
-export type Mode = 'locked' | 'home' | 'dock'
-export type ShellInfo = { version: string; games: string[] }
-
 const ask = async <T>(command: string, args?: Record<string, unknown>): Promise<T | undefined> =>
   inShell ? invoke<T>(command, args) : undefined
 
 export const shell = {
-  /** Tells the app that this page still runs. If it stops hearing that, it starts the page over. */
-  alive: () => ask<void>('alive'),
-  info: () => ask<ShellInfo>('shell_info'),
-  setMode: (mode: Mode) => ask<void>('set_mode', { mode }),
+  /** The ids of the games that this PC has. */
+  installed: () => ask<string[]>('installed'),
+  launch: (game: string) => ask<void>('launch', { game }),
+  /** An ordinary window, or the strip on top of the game. */
+  setMode: (mode: 'window' | 'strip') => ask<void>('set_mode', { mode }),
   /** Call it while the mouse button is down on the strip. */
   drag: () => ask<void>('drag'),
-  launch: (game: string) => ask<void>('launch', { game }),
-  closeGames: () => ask<void>('close_games'),
-  power: (action: 'restart' | 'shutdown') => ask<void>('power', { action }),
-  leaveKiosk: (password?: string) => ask<void>('leave_kiosk', { password }),
-  // Only the setup page inside the app may call these.
-  isSetUp: () => ask<boolean>('is_set_up'),
-  setUp: (password: string, autostart: boolean) => ask<void>('set_up', { password, autostart }),
-  connect: () => ask<boolean>('connect'),
+  /** Only for the page inside the app: opens the server's page if the server is there. */
+  connect: () => ask<'nobody' | 'stranger' | 'server'>('connect'),
 }

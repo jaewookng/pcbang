@@ -1,7 +1,7 @@
 <script lang="ts">
   import { BellRing, ClockPlus, Gamepad2, Languages, LockKeyhole, LogOut, MessageSquare, Minimize2, Utensils } from '@lucide/svelte'
   import Digits from '../lib/Digits.svelte'
-  import { countdown, duration, money, timeOfDay } from '../lib/format'
+  import { codeOf, countdown, duration, money, timeOfDay } from '../lib/format'
   import { lang, setLanguage, t } from '../lib/i18n.svelte'
   import TimeBar from '../lib/TimeBar.svelte'
   import { leftOf, playedOf, shareOf, toneOf } from '../lib/time'
@@ -16,7 +16,6 @@
     view: SeatView
     session: Session
     soldOut: string[]
-    games: string[] | undefined
     act: (path: string, body?: unknown) => Promise<boolean>
     launch: (game: string) => void
     show: (text: string) => void
@@ -25,7 +24,7 @@
     /** Shrinks this screen to the strip, on top of the game or of whatever else is open. */
     dock: () => void
   }
-  let { venue, view, session, soldOut, games, act, launch, show, playing, dock }: Props = $props()
+  let { venue, view, session, soldOut, act, launch, show, playing, dock }: Props = $props()
 
   type Page = 'games' | 'food' | 'time' | 'talk' | 'end'
   let page = $state<Page>('games')
@@ -54,12 +53,12 @@
 {/snippet}
 
 <div class="home">
-  <aside>
+  <aside class="scroll">
     <header>
       <p class="sign seat">{view.seat}</p>
       <div>
         <p class="who">{session.guest ? t('guest') : session.name}</p>
-        {#if session.ticket}<p class="muted">{t('ticket_n', { ticket: session.ticket })}</p>{/if}
+        {#if session.ticket}<p class="muted">{t('code_n', { code: codeOf(session.ticket) })}</p>{/if}
       </div>
     </header>
 
@@ -92,7 +91,7 @@
 
   <main>
     {#if page === 'games'}
-      <Wall games={venue.games} installed={games} {launch} />
+      <Wall games={venue.games} {launch} />
     {:else if page === 'food'}
       <Food menu={venue.menu} {soldOut} {view} {act} />
     {:else if page === 'talk'}
@@ -113,10 +112,9 @@
         <h1 class="sign">{t('end_sure')}</h1>
         {#if prepaid}
           {const left = $derived(duration(Math.floor(leftOf(session) / 60)))}
-          <p>{session.ticket ? t('end_keeps_ticket', { time: left, ticket: session.ticket }) : t('end_keeps_member', { time: left })}</p>
+          <p>{session.ticket ? t('end_keeps_code', { time: left, code: codeOf(session.ticket) }) : t('end_keeps_member', { time: left })}</p>
         {/if}
         {#if session.due}<p>{t('end_owes', { amount: money(session.due) })}</p>{/if}
-        <p class="muted">{t('end_programs')}</p>
         <div class="choice">
           <button class="button big" onclick={() => (page = 'games')}>{t('stay')}</button>
           <button class="button main big" disabled={busy} onclick={() => once(() => act('leave'))}>{t('end_session')}</button>
@@ -225,5 +223,38 @@
     grid-template-columns: 1fr 1fr;
     gap: 8px;
     margin-top: 16px;
+  }
+
+  /* As a window on a small laptop */
+  @media (max-height: 800px) {
+    aside {
+      gap: 20px;
+      padding-block: 20px;
+    }
+    .seat {
+      min-width: 52px;
+      height: 52px;
+      font-size: 32px;
+    }
+    .time {
+      font-size: 56px;
+    }
+    nav {
+      gap: 2px;
+    }
+    .to {
+      height: 36px;
+    }
+  }
+  @media (max-width: 1400px) {
+    .home {
+      grid-template-columns: 272px 1fr;
+    }
+    aside {
+      padding-inline: 16px;
+    }
+    .time {
+      font-size: 56px;
+    }
   }
 </style>

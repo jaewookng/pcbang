@@ -13,8 +13,7 @@ day_starts_at = "06:00"    # when a new sales day begins
 # first_seat_ip = "192.168.0.101"
 
 [session]
-hold_minutes = 3           # when prepaid time runs out, keep the seat locked this long for a top-up
-after = "lock"             # what the PC does when a session ends: "lock" or "restart"
+hold_minutes = 3           # when prepaid time runs out, keep the seat this long for a top-up
 
 [postpaid]                 # play first, pay at the counter
 unit_minutes = 10          # charged per started block of this many minutes
@@ -35,7 +34,7 @@ minutes = 600
 price = 11000
 
 # The floor as you see it from the counter. Numbers are seats, a dot is empty floor and a word
-# is a fixture (counter, kitchen, door, wc, smoking). Repeat a word to make it wider. Keep seat 12:
+# is a fixture (counter, kitchen, door, wc, smoking). Repeat a word to make it wider. Keep seat 7:
 # that is the PC with the app.
 [floor]
 plan = """
@@ -70,7 +69,7 @@ ko = "흡연은 흡연 부스에서만 가능합니다"
 en = "Sign out of your game accounts before you leave"
 ko = "자리를 떠나기 전에 게임 계정을 로그아웃해 주세요"
 
-# Games on the launcher wall. Which file each id starts is in games.json.
+# The wall of games. Which file each id starts is in games.json. Only what is found on the PC shows up.
 # sign = [background, lettering], shape = "plain", "wide" or "tall"
 [[games]]
 id = "lol"

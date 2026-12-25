@@ -8,6 +8,7 @@
   import { chime, sound } from '../lib/sound.svelte'
   import { desk } from './desk.svelte'
   import Floor from './Floor.svelte'
+  import Label from './Label.svelte'
   import Members from './Members.svelte'
   import Menu from './Menu.svelte'
   import Rail from './Rail.svelte'
@@ -41,12 +42,13 @@
     else dialog?.close()
   })
 
-  /** A number goes to that seat, anything else to the customer whose name starts that way. */
+  /** A number goes to that seat or the one with that code, anything else to the customer whose name starts that way. */
   function find(event: SubmitEvent) {
     event.preventDefault()
     const wanted = query.trim().toLowerCase()
     if (!wanted) return
-    const seat = seats.find((s) => String(s.id) === wanted) ?? seats.find((s) => s.session?.ticket === wanted || s.session?.name.toLowerCase().startsWith(wanted))
+    const code = wanted.replace('-', '')
+    const seat = seats.find((s) => String(s.id) === wanted) ?? seats.find((s) => code === (s.session?.ticket ?? s.ticket?.code) || s.session?.name.toLowerCase().startsWith(wanted))
     if (!seat) return desk.show(t('nobody_found'))
     tab = 'floor'
     query = ''
@@ -120,6 +122,7 @@
       </main>
     {/if}
   </div>
+  {#if tab === 'floor' && desk.label}<div class="paper"><Label {...desk.label} /></div>{/if}
 {/if}
 
 <dialog bind:this={dialog} oncancel={(e) => (e.preventDefault(), desk.question?.answer(false))}>
@@ -420,6 +423,35 @@
     }
     .back {
       display: none;
+    }
+  }
+
+  /* When there is a label, it is all that is printed: in the middle of the paper and as big as that allows, but
+     no bigger than labels are. Safari knows the height of the paper only as 100% all the way down, not as 100vh. */
+  .paper {
+    display: none;
+  }
+  @media print {
+    @page {
+      margin: 0;
+    }
+    :global(html),
+    :global(body),
+    :global(#app),
+    .paper {
+      height: 100%;
+      background: #fff;
+    }
+    :global(#app:has(> .paper)) > :global(:not(.paper)) {
+      display: none;
+    }
+    .paper {
+      display: block;
+    }
+    .paper :global(> svg) {
+      max-width: 100mm;
+      height: 98%;
+      margin: auto;
     }
   }
 </style>

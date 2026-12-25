@@ -3,14 +3,20 @@
   import { Search } from '@lucide/svelte'
   import { lang, pick, t } from '../lib/i18n.svelte'
   import { lettering, width } from '../lib/lettering'
+  import { inShell, shell } from '../lib/shell'
   import type { Game } from '../lib/types'
 
-  type Props = { games: Game[]; installed: string[] | undefined; launch: (game: string) => void }
-  let { games, installed, launch }: Props = $props()
+  type Props = { games: Game[]; launch: (game: string) => void }
+  let { games, launch }: Props = $props()
   let query = $state('')
 
+  // Only what this PC has gets a sign. Asked each time the wall comes up, because it may have more by then.
+  let installed = $state.raw<string[]>()
+  void shell.installed().then((ids) => (installed = ids))
+  const here = $derived(inShell ? games.filter((g) => installed?.includes(g.id)) : games)
+
   const plain = (text: string) => text.toLowerCase().replace(/\s/g, '')
-  const found = $derived(games.filter((g) => plain(g.name.en + g.name.ko).includes(plain(query))))
+  const found = $derived(here.filter((g) => plain(g.name.en + g.name.ko).includes(plain(query))))
 
   // Lettering fills the board, as sign painters do it: try every way to break the name into lines
   // and keep the one that comes out biggest. Sizes are per em, so the boards can stretch freely.
@@ -48,12 +54,12 @@
     <input class="field" autofocus bind:value={query} placeholder={t('search')} aria-label={t('search')} autocomplete="off" spellcheck="false" />
   </form>
 
-  {#if !found.length}<p class="muted">{t('no_games')}</p>{/if}
-  <div class="signs">
+  {#if here.length && !found.length}<p class="muted">{t('no_games')}</p>{/if}
+  {#if installed && !here.length}<p class="muted">{t('no_games_here')}</p>{/if}
+  <div class={['signs', { few: here.length <= 6 }]}>
     {#each ready ? found : [] as game (game.id)}
       {const shape = $derived(query ? 'plain' : game.shape)}
       {const sign = $derived(letter(pick(game.name), shape))}
-      {const missing = $derived(installed && !installed.includes(game.id))}
       <button
         class="sign board {shape} {game.kind}"
         lang={lang.code}
@@ -61,11 +67,9 @@
         style:color={game.sign[1]}
         style:--across={sign.across}
         style:--down={sign.down}
-        disabled={missing}
         onclick={() => launch(game.id)}
       >
         <span>{sign.text}</span>
-        {#if missing}<small>{t('not_on_this_pc')}</small>{/if}
       </button>
     {/each}
   </div>
@@ -96,6 +100,10 @@
     grid-auto-rows: clamp(120px, 18.5vh, 280px);
     grid-auto-flow: dense;
     gap: 6px;
+  }
+  .few {
+    grid-template-columns: repeat(auto-fill, minmax(clamp(224px, 22vw, 480px), 1fr));
+    grid-auto-rows: clamp(144px, 27vh, 340px);
   }
   .board {
     container-type: size;
@@ -132,19 +140,10 @@
   .app span {
     font-size: min((100cqw - 64px) * var(--across), 100cqh * var(--down) * 0.36);
   }
-  .board:hover:not(:disabled) {
+  .board:hover {
     filter: brightness(1.12);
   }
-  .board:active:not(:disabled) {
+  .board:active {
     transform: scale(0.985);
-  }
-  .board:disabled {
-    filter: grayscale(1) brightness(0.35);
-  }
-  small {
-    position: absolute;
-    left: 12px;
-    bottom: 12px;
-    font: 400 13px/1 'Pretendard', sans-serif;
   }
 </style>
