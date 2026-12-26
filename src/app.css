@@ -137,6 +137,20 @@ svg.lucide {
   line-height: 1;
 }
 
+/* Only words, for what is seldom needed. */
+.corner {
+  height: max(32px, var(--tap));
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+@media (hover: hover) {
+  .corner:hover {
+    color: var(--ink);
+  }
+}
+
 .button {
   display: inline-flex;
   align-items: center;

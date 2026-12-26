@@ -74,7 +74,11 @@ await perform(port, ['--seat', '7'], async ({ open, until, server }) => {
   await seven.getByRole('button', { name: 'Discord' }).click()
   assert.deepEqual(await asked(seven, 'launch'), [{ game: 'discord' }])
   assert.equal(await seven.getByRole('button', { name: 'Overwatch' }).count(), 0)
-  step('without a code: other programs open, and games are not even offered')
+  await seven.getByRole('button', { name: 'This PC' }).click()
+  await seven.getByRole('button', { name: 'Join another PC' }).click()
+  await until('it is asked for', async () => (await asked(seven, 'choose')).length === 1)
+  await seven.keyboard.press('Escape')
+  step('without a code: other programs open, games are not even offered, and this PC can join another one')
 
   const ipad = await open(`http://127.0.0.1:${port}/counter`, { viewport: { width: 1180, height: 796 }, hasTouch: true, isMobile: true })
   const tab = (name) => ipad.locator('nav').getByRole('button', { name })

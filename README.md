@@ -55,7 +55,8 @@ Every other PC with PC Bang can be a seat at the same counter, with its own code
 1. Install PC Bang there, too, in the same version. If the PCs are on different networks, install
    [Tailscale](https://tailscale.com) on both and sign in with the same account.
 2. At its first start, PC Bang asks what the PC is for if it finds another one through Tailscale: choose *A seat
-   at …*. Otherwise choose *This PC*, then *Join another PC*, and type in the address that the iPad opens.
+   at …*. Otherwise choose *This PC* at the top of the window, then *Join another PC*, and pick the other one or
+   type in the address that the iPad opens.
 3. On the iPad, choose a seat for it and tap *Let it in*.
 
 The first PC runs the counter, so PC Bang has to be open there. It does not fall asleep while somebody plays at

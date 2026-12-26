@@ -41,6 +41,7 @@
   <header>
     <p class="sign venue">{pick(venue.name)}</p>
     <div class="tools">
+      {#if about}<button class="corner" onclick={about}>{t('this_pc')}</button>{/if}
       <LanguageSwitch />
       <time class="sign">{timeOfDay(clock.now)}</time>
     </div>
