@@ -9,8 +9,14 @@
   import type { Method, SeatView, Venue } from '../lib/types'
   import Packages from './Packages.svelte'
 
-  type Props = { venue: Venue; view: SeatView; act: (path: string, body?: unknown) => Promise<boolean> }
-  let { venue, view, act }: Props = $props()
+  type Props = {
+    venue: Venue
+    view: SeatView
+    /** Somebody has tried to open this game without a code. */
+    wanted: string | undefined
+    act: (path: string, body?: unknown) => Promise<boolean>
+  }
+  let { venue, view, wanted, act }: Props = $props()
 
   let step = $state<'sign-in' | 'join' | 'buy' | 'buy-as-member'>('sign-in')
   let who = $state<'guest' | 'member'>('guest')
@@ -159,7 +165,7 @@
   </form>
 {:else}
   <form class="stack" onsubmit={form(() => signIn())}>
-    <h1 class="sign">{t('seat_free')}</h1>
+    <h1 class="sign">{wanted ? t('opens_here', { game: wanted }) : t('seat_free')}</h1>
     <div class="tabs" role="tablist">
       {#each ['guest', 'member'] as const as tab (tab)}
         <button type="button" role="tab" aria-selected={who === tab} onclick={() => ((who = tab), (problem = ''))}>{t(tab === 'guest' ? 'code' : 'member')}</button>
@@ -228,5 +234,18 @@
   }
   .slip {
     padding: 24px;
+  }
+  @media (max-height: 640px) {
+    .stack {
+      gap: 8px;
+    }
+    h1 {
+      margin-bottom: 0;
+      font-size: 28px;
+    }
+    .tabs,
+    .other {
+      margin-block: 0;
+    }
   }
 </style>

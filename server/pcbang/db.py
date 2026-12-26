@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   used INTEGER NOT NULL DEFAULT 0,       -- seconds used before clock_from
   value INTEGER NOT NULL DEFAULT 0,      -- those seconds times the price per hour they were played at
   expired_at INTEGER,
-  ended_at INTEGER
+  ended_at INTEGER,
+  held INTEGER NOT NULL DEFAULT 0        -- paused because the PC went silent, until it is back
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_session_per_seat ON sessions(seat) WHERE ended_at IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS one_session_per_account ON sessions(account) WHERE ended_at IS NULL;
@@ -91,6 +92,32 @@ CREATE TABLE IF NOT EXISTS tokens (
   expires_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- Other PCs that the counter let in as seats.
+CREATE TABLE IF NOT EXISTS pcs (
+  seat INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,                    -- what Windows calls the PC
+  hash TEXT NOT NULL UNIQUE,             -- of the key that the PC made up and shows with everything it asks
+  since INTEGER NOT NULL
+);
+-- What the monitor saw. It forgets after two weeks.
+CREATE TABLE IF NOT EXISTS spans (
+  id INTEGER PRIMARY KEY,
+  seat INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('on', 'game', 'still')),  -- still: nobody uses mouse or keyboard
+  game TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL DEFAULT '',
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER NOT NULL              -- or when it was last seen
+);
+CREATE INDEX IF NOT EXISTS spans_by_end ON spans(ended_at);
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY,
+  seat INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '{}'      -- JSON
+);
+CREATE INDEX IF NOT EXISTS events_by_time ON events(at);
 """
 
 
@@ -100,7 +127,9 @@ def connect(path: str) -> sqlite3.Connection:
     db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode = WAL")
-    db.execute("PRAGMA synchronous = NORMAL")
+    db.execute("PRAGMA synchronous = FULL")  # a PC that crashes loses nothing that was already on a screen
     db.execute("PRAGMA foreign_keys = ON")
     db.executescript(SCHEMA)
+    if not any(column["name"] == "held" for column in db.execute("PRAGMA table_info(sessions)")):  # from before version 0.4.0
+        db.execute("ALTER TABLE sessions ADD COLUMN held INTEGER NOT NULL DEFAULT 0")
     return db

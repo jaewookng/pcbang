@@ -1,9 +1,20 @@
 {
   "$schema": "../gen/schemas/remote-schema.json",
   "identifier": "server",
-  "description": "What the pages of the Python server on this PC may ask of it. Nothing here takes a path or a command line.",
+  "description": "What the pages of the Python server may ask of this PC, be it the one here or, passed on, the one it joined. Nothing here takes a path, an address or a command line.",
   "local": false,
   "remote": { "urls": ["http://127.0.0.1:8787/"] },
   "windows": ["main"],
-  "permissions": ["allow-installed", "allow-launch", "allow-set-mode", "allow-drag"]
+  "permissions": [
+    "allow-installed",
+    "allow-launch",
+    "allow-set-mode",
+    "allow-drag",
+    "allow-about",
+    "allow-start-with-windows",
+    "allow-choose",
+    "allow-hide",
+    "allow-quit",
+    "allow-speak"
+  ]
 }

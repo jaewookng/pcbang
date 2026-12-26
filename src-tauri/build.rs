@@ -4,10 +4,19 @@ fn main() {
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
             "connect",
+            "others",
+            "be_host",
+            "join",
             "installed",
             "launch",
             "set_mode",
             "drag",
+            "about",
+            "start_with_windows",
+            "choose",
+            "hide",
+            "quit",
+            "speak",
         ])),
     )
     .expect("failed to run tauri-build");

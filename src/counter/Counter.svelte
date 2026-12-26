@@ -11,18 +11,24 @@
   import Label from './Label.svelte'
   import Members from './Members.svelte'
   import Menu from './Menu.svelte'
+  import Monitor from './Monitor.svelte'
   import Rail from './Rail.svelte'
   import Sales from './Sales.svelte'
   import SignIn from './SignIn.svelte'
   import Slip from './Slip.svelte'
 
-  const tabs = [
-    ['floor', 'F1'],
-    ['members', 'F2'],
-    ['menu', 'F4'],
-    ['sales', 'F6'],
+  const all = [
+    ['monitor', 'F1'],
+    ['floor', 'F2'],
+    ['members', 'F4'],
+    ['menu', 'F6'],
+    ['sales', 'F7'],
   ] as const
-  let tab = $state<(typeof tabs)[number][0]>('floor')
+  // At home the monitor comes first. In a real PC bang the seats are only browsers, which tell nothing.
+  const watching = $derived(desk.home || !!desk.monitor?.pcs.length)
+  const tabs = $derived(all.filter(([name]) => name !== 'monitor' || watching))
+  let chosen = $state<(typeof all)[number][0]>()
+  const tab = $derived(chosen ?? (watching ? 'monitor' : 'floor'))
   let query = $state('')
   let finder = $state<HTMLInputElement>()
   let dialog = $state<HTMLDialogElement>()
@@ -50,7 +56,7 @@
     const code = wanted.replace('-', '')
     const seat = seats.find((s) => String(s.id) === wanted) ?? seats.find((s) => code === (s.session?.ticket ?? s.ticket?.code) || s.session?.name.toLowerCase().startsWith(wanted))
     if (!seat) return desk.show(t('nobody_found'))
-    tab = 'floor'
+    chosen = 'floor'
     query = ''
     finder?.blur()
     void desk.pick(seat)
@@ -58,7 +64,7 @@
 
   function keys(event: KeyboardEvent) {
     const target = tabs.find(([, key]) => key === event.key)
-    if (target) tab = target[0]
+    if (target) chosen = target[0]
     else if (event.key === 'F3') finder?.select()
     else if (event.key === 'Escape' && !desk.question) {
       if (desk.moving !== undefined) desk.moving = undefined
@@ -67,6 +73,19 @@
     } else return
     event.preventDefault()
   }
+
+  /** From the monitor to everything else about a seat. */
+  function open(seat: number) {
+    desk.selected = seat
+    chosen = 'floor'
+  }
+
+  // A monitor that has lost its line has to say so itself, unless the PC said goodbye.
+  $effect(() => {
+    if (desk.line.status !== 'lost' || desk.goodbye || !desk.home) return
+    const timer = setTimeout(() => desk.ring(t('say_no_signal')), 10_000)
+    return () => clearTimeout(timer)
+  })
 
   async function signOut() {
     await post('counter/sign-out')
@@ -84,7 +103,7 @@
       <h1 class="sign">{pick(desk.venue.name)}</h1>
       <nav>
         {#each tabs as [name, key] (name)}
-          <button aria-current={tab === name ? 'page' : undefined} onclick={() => (tab = name)}>{t(name)}<kbd class="keycap">{key}</kbd></button>
+          <button aria-current={tab === name ? 'page' : undefined} onclick={() => (chosen = name)}>{t(name)}<kbd class="keycap">{key}</kbd></button>
         {/each}
       </nav>
       <form onsubmit={find}>
@@ -116,7 +135,8 @@
       <aside class="scroll rail"><Rail /></aside>
     {:else}
       <main class="page scroll">
-        {#if tab === 'members'}<Members />
+        {#if tab === 'monitor'}{#if desk.monitor}<Monitor venue={desk.venue} monitor={desk.monitor} {open} />{/if}
+        {:else if tab === 'members'}<Members />
         {:else if tab === 'menu'}<Menu menu={desk.venue.menu} />
         {:else}<Sales />{/if}
       </main>
@@ -136,8 +156,10 @@
   {/if}
 </dialog>
 
-{#if desk.line.status === 'lost'}
-  <p class="toast lost" role="alert">{t('no_connection_long')}</p>
+{#if desk.line.status === 'lost' && desk.goodbye}
+  <p class="toast" role="status">{t(`goodbye_${desk.goodbye}`)}</p>
+{:else if desk.line.status === 'lost'}
+  <p class="toast lost" role="alert">{t(desk.home ? 'say_no_signal' : 'no_connection_long')}</p>
 {:else if desk.toast}
   <p class="toast" role="status">{desk.toast}</p>
 {:else if desk.venue && desk.sound && !sound.ready}
@@ -374,6 +396,11 @@
     }
     .page {
       padding: 24px;
+    }
+  }
+  @media (max-width: 1100px) and (orientation: landscape) {
+    dl div:first-child {
+      display: none;
     }
   }
   @media (max-width: 1339px) and (orientation: portrait) {

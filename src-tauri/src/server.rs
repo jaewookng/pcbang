@@ -1,22 +1,22 @@
 //! The Python server that comes with the app and runs as long as the app does.
 
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::io;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
 
-use serde::Serialize;
 use tauri::Url;
 
+use crate::ask::{ask, PATIENCE};
 use crate::job::Job;
 
 /// `hooks.nsh` opens the same port in the Windows firewall.
-const PORT: u16 = 8787;
-/// Where this PC sits on the floor plan. The server fills the other seats with made-up customers.
+pub const PORT: u16 = 8787;
+pub const HERE: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), PORT);
+/// Where this PC sits on the floor plan. Other PCs that join get the seats after it, and the server fills the
+/// rest with made-up customers.
 const SEAT: u32 = 7;
-const PATIENCE: Duration = Duration::from_secs(2);
 
 pub struct Server {
     python: PathBuf,
@@ -28,7 +28,8 @@ pub struct Server {
 
 impl Server {
     pub fn new(python: PathBuf, venue: PathBuf, folder: PathBuf) -> Self {
-        let _ = fs::remove_file(folder.join("server.log"));
+        // The one before may tell why the PC crashed.
+        let _ = fs::rename(folder.join("server.log"), folder.join("server.old.log"));
         Self { python, venue, folder, running: None }
     }
 
@@ -48,6 +49,11 @@ impl Server {
         job.adopt(&child);
         self.running = Some((child, job));
         Ok(())
+    }
+
+    /// For a PC that joins another one. Whatever its own server has kept stays, for when it comes back.
+    pub fn stop(&mut self) {
+        self.running = None;
     }
 
     fn command(&self) -> Command {
@@ -78,8 +84,7 @@ pub fn url(path: &str) -> Url {
 
 /// Who answers at the place of the server. It can be a stranger: some other program, or a server from an
 /// older version that is still running and would ask for a seat number.
-#[derive(Debug, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, PartialEq)]
 pub enum Found {
     Nobody,
     Stranger,
@@ -87,48 +92,29 @@ pub enum Found {
 }
 
 pub fn look() -> Found {
-    look_at(SocketAddr::from(([127, 0, 0, 1], PORT)))
+    look_at(HERE)
 }
 
 fn look_at(address: SocketAddr) -> Found {
-    match ask(address) {
-        Ok(reply) if reply.contains("\"app\":\"pcbang\"") && reply.contains(&format!("\"only\":{SEAT}")) => Found::Server,
+    match ask(address, PATIENCE, None, "/api/ping", None) {
+        Ok(reply) if reply.body.contains("\"app\":\"pcbang\"") && reply.body.contains(&format!("\"host\":{SEAT}}}")) => Found::Server,
         Ok(_) => Found::Stranger,
         Err(_) => Found::Nobody,
     }
 }
 
-fn ask(address: SocketAddr) -> io::Result<String> {
-    let mut stream = TcpStream::connect_timeout(&address, PATIENCE)?;
-    stream.set_read_timeout(Some(PATIENCE))?;
-    // In one piece: `write!` straight into the stream would send a packet for every part.
-    stream.write_all(format!("GET /api/ping HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n").as_bytes())?;
-    let mut reply = Vec::new();
-    stream.take(8192).read_to_end(&mut reply)?;
-    Ok(String::from_utf8_lossy(&reply).into_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpListener;
-
-    fn serve(reply: &'static str) -> SocketAddr {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let _ = stream.read(&mut [0; 1024]);
-            let _ = stream.write_all(reply.as_bytes());
-        });
-        address
-    }
+    use crate::ask::tests::serve;
 
     #[test]
     fn only_the_server_of_this_seat_counts() {
-        assert_eq!(look_at(serve("HTTP/1.1 200 OK\r\n\r\n{\"app\":\"pcbang\",\"version\":\"0.3.0\",\"only\":7}")), Found::Server);
-        assert_eq!(look_at(serve("HTTP/1.1 200 OK\r\n\r\n{\"app\":\"pcbang\",\"version\":\"0.1.0\"}")), Found::Stranger);
-        assert_eq!(look_at(serve("HTTP/1.1 200 OK\r\n\r\n<title>Something else on this port</title>")), Found::Stranger);
+        let at = |reply: &'static str| look_at(serve(reply).0);
+        assert_eq!(at("HTTP/1.1 200 OK\r\n\r\n{\"app\":\"pcbang\",\"version\":\"0.4.0\",\"host\":7}"), Found::Server);
+        assert_eq!(at("HTTP/1.1 200 OK\r\n\r\n{\"app\":\"pcbang\",\"version\":\"0.4.0\",\"host\":70}"), Found::Stranger);
+        assert_eq!(at("HTTP/1.1 200 OK\r\n\r\n{\"app\":\"pcbang\",\"version\":\"0.3.0\",\"only\":7}"), Found::Stranger);
+        assert_eq!(at("HTTP/1.1 200 OK\r\n\r\n<title>Something else on this port</title>"), Found::Stranger);
         assert_eq!(look_at(SocketAddr::from(([127, 0, 0, 1], 1))), Found::Nobody);
     }
 

@@ -1,9 +1,12 @@
 <script lang="ts">
+  import { Eye } from '@lucide/svelte'
   import { duration, money, timeOfDay } from '../lib/format'
   import { pick, t } from '../lib/i18n.svelte'
   import { clock } from '../lib/line.svelte'
   import LanguageSwitch from '../lib/LanguageSwitch.svelte'
   import { ink, lettering } from '../lib/lettering'
+  import { gameName } from '../lib/names'
+  import type { Gate, Program } from '../lib/shell'
   import type { SeatView, Venue } from '../lib/types'
   import Desk from './Desk.svelte'
 
@@ -14,9 +17,17 @@
         itself. The PIN is only here for as long as no counter is open. */
     address: string | undefined
     pin: string | undefined
+    programs: Program[] | undefined
+    stopped: Gate | undefined
     act: (path: string, body?: unknown) => Promise<boolean>
+    launch: (program: string) => void
+    /** Shows what the counter sees of this PC. */
+    about: (() => void) | undefined
   }
-  let { venue, view, address, pin, act }: Props = $props()
+  let { venue, view, address, pin, programs, stopped, act, launch, about }: Props = $props()
+
+  const free = $derived(programs?.filter((p) => !p.game) ?? [])
+  const said = $derived(view.session ? undefined : view.messages.findLast((m) => m.sender === 'counter'))
 
   let ready = $state(false)
   void lettering.then(() => (ready = true))
@@ -37,18 +48,28 @@
 
   <section class="plate" aria-label={t('seat_n', { seat: view.seat })}>
     {#if plate}
-      <svg viewBox="{plate.x} {plate.y} {plate.w} {plate.h}" style:--ratio={plate.w / plate.h} aria-hidden="true"><text>{view.seat}</text></svg>
+      <svg viewBox="{plate.x} {plate.y} {plate.w} {plate.h}" preserveAspectRatio="xMinYMid meet" style:--ratio={plate.w / plate.h} aria-hidden="true"><text>{view.seat}</text></svg>
     {/if}
-    {#if zone}<p class="zone">{pick(zone.name)}</p>{/if}
+    {#if said}<p class="zone said">{said.body} <time class="muted">{timeOfDay(said.at)}</time></p>
+    {:else if zone}<p class="zone">{pick(zone.name)}</p>{/if}
+    {#if free.length}
+      <div class="free">
+        <span class="muted">{t('free_to_use')}</span>
+        {#each free as program (program.id)}<button class="button" onclick={() => launch(program.id)}>{gameName(program, venue)}</button>{/each}
+      </div>
+    {/if}
   </section>
 
-  <section class="desk"><Desk {venue} {view} {act} /></section>
+  <section class="desk"><Desk {venue} {view} wanted={stopped && gameName(stopped, venue)} {act} /></section>
 
   <footer>
     <div class="left">
-      <ul class="notices" aria-label={t('notices')}>
-        {#each venue.notices as notice (notice)}<li>{pick(notice)}</li>{/each}
-      </ul>
+      <div class="small">
+        <ul class="notices" aria-label={t('notices')}>
+          {#each venue.notices as notice (notice)}<li>{pick(notice)}</li>{/each}
+        </ul>
+        {#if about}<button class="sees" onclick={about}><Eye size={16} />{t('counter_sees')}</button>{/if}
+      </div>
       {#if pin}
         <dl class="counter" aria-label={t('counter')}>
           {#if address}
@@ -72,7 +93,7 @@
 <style>
   main {
     display: grid;
-    grid-template: auto 1fr auto / 1fr minmax(400px, 28%);
+    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) minmax(400px, 28%);
     column-gap: 64px;
     height: 100%;
     padding: 40px 64px 32px;
@@ -96,15 +117,20 @@
     font-size: 24px;
   }
 
-  /* The number has to be found from the aisle: a free seat is lit, a taken one is not. */
+  /* The number has to be found from the aisle: a free seat is lit, a taken one is not. It takes the space that
+     everything else leaves. */
   .plate {
-    align-self: center;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
     min-width: 0;
+    min-height: 0;
+    padding: 24px 0;
   }
   svg {
-    display: block;
-    height: min(56vh, 50vw / var(--ratio));
-    aspect-ratio: var(--ratio);
+    flex: 0 1 min(56vh, 50vw / var(--ratio));
+    min-height: 0;
+    width: 100%;
     fill: var(--signal);
   }
   .taken svg {
@@ -117,6 +143,25 @@
     margin-top: 40px;
     color: var(--ink-2);
     font-size: 20px;
+  }
+  .said {
+    color: var(--ink);
+    font-size: 28px;
+    font-weight: 500;
+  }
+  .said time {
+    font-size: 15px;
+    font-weight: 400;
+  }
+  .free {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 24px;
+  }
+  .free .muted {
+    margin-right: 8px;
   }
   .desk {
     align-self: center;
@@ -138,9 +183,24 @@
     justify-content: space-between;
     gap: 16px 32px;
   }
+  .small {
+    flex: 1 1 280px;
+    max-width: 480px;
+  }
   .notices,
   dt {
     color: var(--ink-2);
+  }
+  .sees {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+    color: var(--ink-2);
+    text-align: left;
+  }
+  .sees:hover {
+    color: var(--ink);
   }
   dl {
     display: flex;
@@ -165,14 +225,21 @@
     main {
       padding-block: 24px 20px;
     }
-    svg {
-      height: min(50vh, 50vw / var(--ratio));
+    .plate {
+      padding: 20px 0 16px;
     }
     .zone {
-      margin-top: 24px;
+      margin-top: 16px;
+      font-size: 17px;
+    }
+    .free {
+      margin-top: 12px;
     }
     footer {
       padding-top: 16px;
+    }
+    .notices {
+      display: none;
     }
   }
   @media (max-width: 1200px) {

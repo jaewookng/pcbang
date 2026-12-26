@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { BellRing, ClockPlus, Gamepad2, Languages, LockKeyhole, LogOut, MessageSquare, Minimize2, Utensils } from '@lucide/svelte'
+  import { BellRing, ClockPlus, Eye, Gamepad2, Languages, LockKeyhole, LogOut, MessageSquare, Minimize2, Utensils } from '@lucide/svelte'
   import Digits from '../lib/Digits.svelte'
   import { codeOf, countdown, duration, money, timeOfDay } from '../lib/format'
   import { lang, setLanguage, t } from '../lib/i18n.svelte'
+  import { gameName } from '../lib/names'
+  import type { Program } from '../lib/shell'
   import TimeBar from '../lib/TimeBar.svelte'
   import { leftOf, playedOf, shareOf, toneOf } from '../lib/time'
-  import type { Method, SeatView, Session, Venue } from '../lib/types'
+  import type { Method, SeatView, Session, Venue, Watched } from '../lib/types'
   import Food from './Food.svelte'
   import Packages from './Packages.svelte'
   import Talk from './Talk.svelte'
@@ -16,15 +18,21 @@
     view: SeatView
     session: Session
     soldOut: string[]
+    programs: Program[] | undefined
+    /** Asks for the programs again. */
+    look: () => void
+    pc: Watched | undefined
     act: (path: string, body?: unknown) => Promise<boolean>
     launch: (game: string) => void
     show: (text: string) => void
     /** A game was started from here. */
     playing: boolean
+    /** Shows what the counter sees of this PC. */
+    about: (() => void) | undefined
     /** Shrinks this screen to the strip, on top of the game or of whatever else is open. */
     dock: () => void
   }
-  let { venue, view, session, soldOut, act, launch, show, playing, dock }: Props = $props()
+  let { venue, view, session, soldOut, programs, look, pc, act, launch, show, playing, about, dock }: Props = $props()
 
   type Page = 'games' | 'food' | 'time' | 'talk' | 'end'
   let page = $state<Page>('games')
@@ -85,13 +93,14 @@
     <nav class="last">
       <button class="to" onclick={() => once(() => act('away'))} disabled={busy}><LockKeyhole size={18} />{t('step_away')}</button>
       {@render to('end', LogOut, t('end_session'))}
+      {#if about}<button class="to" onclick={about}><Eye size={18} />{t('this_pc')}</button>{/if}
       <button class="to" onclick={() => setLanguage(lang.code === 'ko' ? 'en' : 'ko')}><Languages size={18} />{lang.code === 'ko' ? 'English' : '한국어'}</button>
     </nav>
   </aside>
 
   <main>
     {#if page === 'games'}
-      <Wall games={venue.games} {launch} />
+      <Wall games={venue.games} {programs} {look} {launch} />
     {:else if page === 'food'}
       <Food menu={venue.menu} {soldOut} {view} {act} />
     {:else if page === 'talk'}
@@ -115,6 +124,7 @@
           <p>{session.ticket ? t('end_keeps_code', { time: left, code: codeOf(session.ticket) }) : t('end_keeps_member', { time: left })}</p>
         {/if}
         {#if session.due}<p>{t('end_owes', { amount: money(session.due) })}</p>{/if}
+        {#if pc?.games.length}<p>{t('end_closes', { game: gameName(pc.games.at(-1)!, venue) })}</p>{/if}
         <div class="choice">
           <button class="button big" onclick={() => (page = 'games')}>{t('stay')}</button>
           <button class="button main big" disabled={busy} onclick={() => once(() => act('leave'))}>{t('end_session')}</button>
@@ -255,6 +265,23 @@
     }
     .time {
       font-size: 56px;
+    }
+  }
+
+  /* The smallest window, or a laptop on which Windows makes everything larger: all of the menu still fits */
+  @media (max-height: 680px) {
+    aside {
+      gap: 12px;
+      padding-block: 12px;
+    }
+    .clock {
+      gap: 4px;
+    }
+    .time {
+      font-size: 44px;
+    }
+    .to {
+      height: 32px;
     }
   }
 </style>

@@ -8,9 +8,9 @@
   let password = $state('')
   let problem = $state('')
 
-  // With one real seat the counter opens with the PIN on that seat's screen. A floor of real seats has a password.
+  // At home the counter opens with the PIN on the screen of the PC that runs it. A real PC bang has a password.
   let pin = $state<boolean>()
-  void get('ping').then((server) => (pin = server.only !== null), () => (pin = false))
+  void get('ping').then((server) => (pin = server.host !== null), () => (pin = false))
 
   async function submit(event: SubmitEvent) {
     event.preventDefault()

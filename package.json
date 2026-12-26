@@ -1,14 +1,14 @@
 {
   "name": "pcbang",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build && vite build --mode shell",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "tauri": "tauri",
-    "story": "node e2e/story.mjs"
+    "story": "node e2e/story.mjs && node e2e/home.mjs"
   },
   "dependencies": {
     "@fontsource/do-hyeon": "^5.0.0",

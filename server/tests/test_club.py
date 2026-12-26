@@ -541,7 +541,7 @@ def test_a_clock_set_back_while_the_server_was_off(tmp_path, clock):
 
 def test_whoever_sat_at_the_real_seat_comes_along_when_its_number_changes(tmp_path, clock):
     path = str(tmp_path / "pcbang.db")
-    club = Club(parse(RAW), db.connect(path), clock, only=1)
+    club = Club(parse(RAW), db.connect(path), clock, host=1)
     account = club.join("mina", "ramen123", "Mina")
     club.sell_time(account, 60, "card")
     club.sign_in(1, "mina", "ramen123")
@@ -551,7 +551,7 @@ def test_whoever_sat_at_the_real_seat_comes_along_when_its_number_changes(tmp_pa
     club.say(1, "seat", "Hi")
     club.db.close()
     for _ in range(2):  # and the next start changes nothing more
-        again = Club(parse(RAW), db.connect(path), clock, only=3)
+        again = Club(parse(RAW), db.connect(path), clock, host=3)
         view = again.seat_view(3)
         assert (view["session"]["name"], view["session"]["left"], view["session"]["due"]) == ("Mina", 3600, 6000)
         assert {o["id"]: o["state"] for o in view["orders"]} == {eaten: "served", coming: "new"}

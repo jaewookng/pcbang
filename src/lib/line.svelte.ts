@@ -16,6 +16,13 @@ const PATIENCE = 10_000
 
 type Status = 'connecting' | 'open' | 'lost' | 'refused'
 
+/** While the line was down, the PC may have got a newer version of the app, and with it newer screens than this one. */
+async function renew() {
+  const mine = document.querySelector('script[type=module]')!.getAttribute('src')!
+  const page = await fetch(location.href)
+  if (page.ok && !(await page.text()).includes(mine)) location.reload()
+}
+
 /** A WebSocket that keeps itself open. The server sends whole snapshots, so after a drop the next
  *  message already is the full state and there is nothing to replay. */
 export class Line {
@@ -56,6 +63,7 @@ export class Line {
       const { type, now, data } = JSON.parse(event.data)
       offset = now - stopwatch()
       clock.now = Math.floor(now) // at once, or a clock that has just started shows a second too many
+      if (this.status === 'lost') renew().catch(() => {})
       this.status = 'open'
       this.#tries = 0
       this.hear(type, data)

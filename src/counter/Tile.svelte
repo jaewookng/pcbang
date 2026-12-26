@@ -2,6 +2,7 @@
   import { BellRing, LockKeyhole, MessageSquare, MonitorOff, Pause, Utensils } from '@lucide/svelte'
   import { hoursMinutes, money } from '../lib/format'
   import { t } from '../lib/i18n.svelte'
+  import { gameName } from '../lib/names'
   import TimeBar from '../lib/TimeBar.svelte'
   import { leftOf, playedOf, shareOf, toneOf } from '../lib/time'
   import type { FloorSeat } from '../lib/types'
@@ -15,10 +16,11 @@
   // The number lights up yellow while something at this seat waits for staff.
   const waiting = $derived(seat.unread.length > 0 || orders.some((o) => o.state !== 'served'))
   const lost = $derived(!!s && !seat.online)
+  const game = $derived(desk.monitor?.pcs.find((pc) => pc.seat === seat.id)?.games.at(-1))
 </script>
 
 <button
-  class={['tile', { on: s, off: !s && !seat.online, over: s?.state === 'expired', dim: desk.moving !== undefined && s }]}
+  class={['tile', { on: s, off: !s && !seat.online, over: s?.state === 'expired', dim: desk.moving !== undefined && (s || seat.for_show) }]}
   aria-pressed={desk.selected === seat.id}
   aria-label={t('seat_n', { seat: seat.id })}
   onclick={() => desk.pick(seat)}
@@ -32,7 +34,7 @@
     </span>
   </span>
   {#if s}
-    <span class="name">{s.guest ? t('guest') : s.name}</span>
+    <span class="name">{game ? gameName(game, desk.venue) : s.guest ? t('guest') : s.name}</span>
     {#if s.state === 'settling'}
       <span class="due">{money(s.due)}</span>
     {:else if s.state === 'expired'}

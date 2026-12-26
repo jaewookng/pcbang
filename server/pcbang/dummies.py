@@ -1,7 +1,7 @@
-"""Made-up customers for the seats that are only for show, when a single PC is real.
+"""Made-up customers for the seats that are only for show, because no PC belongs to them.
 
 Who sits where follows from the clock alone. Nothing is stored, the room never empties, and none of
-these customers orders, calls or has to pay, so whatever rings at the counter comes from the real seat.
+these customers orders, calls or has to pay, so whatever rings at the counter comes from a real seat.
 """
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ def _session(venue: Venue, n: int, now: int) -> dict | None:
         "mode": "prepaid",
         "state": "active",
         "away": away,
+        "held": False,
         "account": 0,
         "guest": not member,
         "name": REGULARS[(n - 1) % len(REGULARS)] if member else ticket,

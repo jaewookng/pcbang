@@ -1,5 +1,5 @@
 # Tests everything, builds the installer and uses it on a fresh Windows machine. A version tag such as
-# v0.3.0 then publishes it, so that it can be downloaded without a GitHub account.
+# v0.4.0 then publishes it, so that it can be downloaded without a GitHub account.
 name: Windows app
 
 on:
@@ -62,6 +62,10 @@ jobs:
 
   use:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        play: [windows, watch]
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -77,7 +81,7 @@ jobs:
       - run: npm ci
       - name: Install the app and use it
         shell: bash
-        run: node e2e/windows.mjs installer/*.exe
+        run: node e2e/${{ matrix.play }}.mjs installer/*.exe
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')

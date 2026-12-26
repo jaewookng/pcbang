@@ -43,12 +43,24 @@ export function duration(minutes: number): string {
   return parts.filter(Boolean).join(' ') || (lang.code === 'ko' ? '0분' : '0 min')
 }
 
+/** The same for reading aloud: 2 hours, 15 minutes */
+export function spoken(minutes: number): string {
+  if (lang.code === 'ko') return duration(minutes)
+  const [h, m] = [Math.floor(minutes / 60), minutes % 60]
+  return [h && `${h} hour${h > 1 ? 's' : ''}`, m && `${m} minute${m > 1 ? 's' : ''}`].filter(Boolean).join(' ')
+}
+
 export function timeOfDay(at: number): string {
   return new Date(at * 1000).toLocaleTimeString(lang.code === 'ko' ? 'ko-KR' : 'en-US', { hour: 'numeric', minute: '2-digit' })
 }
 
 export function dateOf(at: number): string {
   return new Date(at * 1000).toLocaleDateString(lang.code === 'ko' ? 'ko-KR' : 'en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+}
+
+/** Dec 25, 9:14 PM */
+export function dayAndTime(at: number): string {
+  return new Date(at * 1000).toLocaleString(lang.code === 'ko' ? 'ko-KR' : 'en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 }
 
 /** The notes a customer may hand over for a bill, so staff can bring the change along. */

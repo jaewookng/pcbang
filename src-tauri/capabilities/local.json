@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "local",
-  "description": "What the page inside the app may ask of this PC, until the server is up.",
+  "description": "What the page inside the app may ask of this PC, until the seat's page can open.",
   "windows": ["main"],
-  "permissions": ["allow-connect"]
+  "permissions": ["allow-connect", "allow-others", "allow-be-host", "allow-join", "allow-hide", "allow-quit", "allow-speak"]
 }

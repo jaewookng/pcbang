@@ -26,9 +26,9 @@ class Refused(Exception):
 
 
 class Club:
-    def __init__(self, venue: Venue, db: sqlite3.Connection, now=lambda: int(time.time()), only: int | None = None):
+    def __init__(self, venue: Venue, db: sqlite3.Connection, now=lambda: int(time.time()), host: int | None = None):
         self.venue, self.db, self.now = venue, db, now
-        self.only = only  # the one real seat, if the others are only for show
+        self.host = host  # the seat of the PC that runs the server. Seats without a PC are then only for show
         self.online: set[int] = set()
         self.dirty: set[int] = set()  # seats whose screens need a fresh snapshot
         self.alerts: list[dict] = []  # announced once at the counter, with a sound
@@ -41,8 +41,9 @@ class Club:
         gap = self.now() - int(beat["value"]) if beat else 0
         if not 0 <= gap <= 60:
             self.skip(gap)
-        if only is not None:
-            self._take_along(only)
+        self.find_pcs()
+        if host is not None:
+            self._take_along(host)
         self._beat()
 
     # ---- plumbing -------------------------------------------------------------------------
@@ -88,12 +89,18 @@ class Club:
             for s in self._all("SELECT seat FROM sessions WHERE ended_at IS NULL"):
                 self._touch(s["seat"])
 
-    def _take_along(self, only: int) -> None:
-        """The real seat has another number than at the last start. Whoever was sitting there comes along."""
+    def find_pcs(self) -> None:
+        """Works out which seats are real: all of them, or the one that runs the server and those that joined it."""
+        joined = {pc["seat"] for pc in self._all("SELECT seat FROM pcs")}
+        self.real = set(self.venue.seats) & (set(self.venue.seats) if self.host is None else {self.host, *joined})
+        self.floor_changed = True
+
+    def _take_along(self, host: int) -> None:
+        """The seat has another number than at the last start. Whoever was sitting there comes along."""
         with self._tx():
-            for s in self._all("SELECT * FROM sessions WHERE ended_at IS NULL AND seat != ? ORDER BY id DESC", only):
-                if not self.live(only):
-                    self._move(s, only)
+            for s in self._all("SELECT * FROM sessions WHERE ended_at IS NULL ORDER BY id DESC"):
+                if s["seat"] not in self.real and not self.live(host):
+                    self._move(s, host)
 
     def _beat(self) -> None:
         self.db.execute(
@@ -107,7 +114,7 @@ class Club:
     def check_seat(self, seat: int) -> int:
         if seat not in self.venue.seats:
             raise Refused("no_such_seat", 404)
-        if self.only not in (None, seat):
+        if seat not in self.real:
             raise Refused("for_show")
         return seat
 
@@ -197,7 +204,7 @@ class Club:
                     self._finish(s)
             if now - self._last_beat >= 10:
                 self._beat()
-        if self.only is not None and now // 60 != self._minute:  # made-up customers come and go on the minute
+        if self.host is not None and now // 60 != self._minute:  # made-up customers come and go on the minute
             self._minute, self.floor_changed = now // 60, True
 
     # ---- sitting down ---------------------------------------------------------------------
@@ -539,6 +546,22 @@ class Club:
             self._stop_clock(s)
             self._set(s, state="paused")
 
+    def hold_clock(self, seat: int, since: int) -> None:
+        """The PC has been silent since then: crashed, asleep or without a network. Its clock stands still until it is back."""
+        s = self.live(seat)
+        if not s or s["state"] != "active" or s["clock_from"] is None:
+            return
+        with self._tx():
+            silent = self.now() - max(since, s["clock_from"])
+            self.db.execute("UPDATE sessions SET clock_from = clock_from + ? WHERE id = ?", (silent, s["id"]))
+            self._stop_clock(self._fresh(s))
+            self._set(s, state="paused", held=1)
+
+    def release_clock(self, seat: int) -> None:
+        s = self.live(seat)
+        if s and s["state"] == "paused" and s["held"]:
+            self._set(s, state="active", clock_from=self.now(), held=0)
+
     def resume(self, seat: int) -> None:
         with self._tx():
             s = self._need_live(seat)
@@ -546,7 +569,7 @@ class Club:
                 raise Refused("no_time")
             if s["state"] not in ("paused", "settling"):
                 raise Refused("not_now")
-            self._set(s, state="active", clock_from=self.now())
+            self._set(s, state="active", clock_from=self.now(), held=0)
 
     def move(self, seat: int, to: int) -> None:
         with self._tx():
@@ -640,6 +663,7 @@ class Club:
             "mode": s["mode"],
             "state": s["state"],
             "away": bool(s["away"]),
+            "held": bool(s["held"]),
             "account": account["id"],
             "guest": account["kind"] == "guest",
             "name": account["name"],
@@ -676,7 +700,12 @@ class Club:
             else "SELECT * FROM orders WHERE seat = ? AND session IS NULL AND state = 'new' AND paid_at IS NULL",
             s["id"] if s else seat,
         )
-        messages = self._all("SELECT * FROM messages WHERE session = ? ORDER BY id DESC LIMIT 30", s["id"]) if s else []
+        # Without a session only what the counter just said, so that it reaches whoever is there.
+        messages = self._all(
+            "SELECT * FROM messages WHERE session = ? ORDER BY id DESC LIMIT 30" if s
+            else "SELECT * FROM messages WHERE seat = ? AND session IS NULL AND sender = 'counter' AND at > ? ORDER BY id DESC LIMIT 30",
+            *((s["id"],) if s else (seat, self.now() - 600)),
+        )
         return {
             "seat": seat,
             "session": self._session_view(s) if s else None,
@@ -700,7 +729,7 @@ class Club:
         )
         return {
             "seats": [
-                dummies.seat(self.venue, n, self.now()) if self.only not in (None, n) else {
+                dummies.seat(self.venue, n, self.now()) if n not in self.real else {
                     "id": n,
                     "online": n in self.online,
                     "session": self._session_view(live[n]) if n in live else None,
@@ -782,11 +811,11 @@ class Club:
 
     # ---- seat PCs -------------------------------------------------------------------------
 
-    def set_online(self, seat: int, online: bool) -> None:
+    def set_online(self, seat: int, online: bool, quietly: bool = False) -> None:
         if online == (seat in self.online):
             return
         (self.online.add if online else self.online.discard)(seat)
         self.floor_changed = True
         # A PC that drops out mid-session may have been unplugged.
-        if not online and (s := self.live(seat)) and s["state"] in ("active", "paused"):
+        if not online and not quietly and (s := self.live(seat)) and s["state"] in ("active", "paused"):
             self.alerts.append({"kind": "offline", "seat": seat})

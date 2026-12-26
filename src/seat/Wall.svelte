@@ -1,19 +1,38 @@
 <script lang="ts">
   // Games as a wall of shop signs, the way they cover a building with a PC bang in it.
   import { Search } from '@lucide/svelte'
+  import { onMount } from 'svelte'
   import { lang, pick, t } from '../lib/i18n.svelte'
   import { lettering, width } from '../lib/lettering'
-  import { inShell, shell } from '../lib/shell'
+  import { inShell, type Program } from '../lib/shell'
   import type { Game } from '../lib/types'
 
-  type Props = { games: Game[]; launch: (game: string) => void }
-  let { games, launch }: Props = $props()
+  type Props = { games: Game[]; programs: Program[] | undefined; look: () => void; launch: (game: string) => void }
+  let { games, programs, look, launch }: Props = $props()
+  onMount(() => look()) // there may be more of them by now
   let query = $state('')
 
-  // Only what this PC has gets a sign. Asked each time the wall comes up, because it may have more by then.
-  let installed = $state.raw<string[]>()
-  void shell.installed().then((ids) => (installed = ids))
-  const here = $derived(inShell ? games.filter((g) => installed?.includes(g.id)) : games)
+  // Only what this PC has gets a sign. Games that are not in venue.toml get one of a plain sort, the same every time.
+  const paints: Game['sign'][] = [
+    ['#17633F', '#F2EDDF'],
+    ['#F2EDDF', '#1D4E9E'],
+    ['#C9511F', '#FFFFFF'],
+    ['#2B2C2F', '#F0B92B'],
+    ['#F2EDDF', '#17633F'],
+    ['#1D4E9E', '#FFFFFF'],
+    ['#F0B92B', '#1B1A17'],
+    ['#F2EDDF', '#C9511F'],
+  ]
+  function made({ id, name }: Program): Game {
+    const sum = [...id].reduce((n, letter) => (n * 31 + letter.charCodeAt(0)) % 9973, 7)
+    return { id, name: { en: name, ko: name }, sign: paints[sum % paints.length]!, shape: name.length > 16 ? 'wide' : 'plain', kind: 'game' }
+  }
+  const here = $derived.by(() => {
+    if (!inShell) return games
+    const known = games.filter((g) => programs?.some((p) => p.id === g.id))
+    const others = (programs ?? []).filter((p) => p.game && p.name && !games.some((g) => g.id === p.id)).map(made)
+    return [...known.filter((g) => g.kind !== 'app'), ...others, ...known.filter((g) => g.kind === 'app')]
+  })
 
   const plain = (text: string) => text.toLowerCase().replace(/\s/g, '')
   const found = $derived(here.filter((g) => plain(g.name.en + g.name.ko).includes(plain(query))))
@@ -31,7 +50,7 @@
     for (let breaks = 0; breaks < 2 ** (words.length - 1); breaks++) {
       const text = words.reduce((line, word, i) => line + ((breaks >> (i - 1)) & 1 ? '\n' : ' ') + word)
       const lines = text.split('\n')
-      if (breaks && lines.some((line) => line.length === 1)) continue // no "2" on a line of its own
+      if (breaks && lines.some((line) => line.length < 3)) continue // no "2" or "II" on a line of its own
       const across = 1 / Math.max(...lines.map(width))
       const down = 1 / (lines.length * 1.05)
       const size = Math.min(ratio[shape] * across, down) + across / 1000 // of equals, the more even one
@@ -55,7 +74,7 @@
   </form>
 
   {#if here.length && !found.length}<p class="muted">{t('no_games')}</p>{/if}
-  {#if installed && !here.length}<p class="muted">{t('no_games_here')}</p>{/if}
+  {#if inShell && programs && !here.length}<p class="muted">{t('no_games_here')}</p>{/if}
   <div class={['signs', { few: here.length <= 6 }]}>
     {#each ready ? found : [] as game (game.id)}
       {const shape = $derived(query ? 'plain' : game.shape)}

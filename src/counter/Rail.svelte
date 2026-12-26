@@ -4,8 +4,11 @@
   import { duration, money } from '../lib/format'
   import { pick, t } from '../lib/i18n.svelte'
   import { clock } from '../lib/line.svelte'
-  import type { Method, Order } from '../lib/types'
+  import type { Knock, Method, Order } from '../lib/types'
   import { desk, type Task } from './desk.svelte'
+
+  /** The way to a seat, which is longer from the monitor than from the floor. */
+  let { open = (seat) => (desk.selected = seat) }: { open?: (seat: number) => void } = $props()
 
   function ago(at: number) {
     const minutes = Math.floor((clock.now - at) / 60)
@@ -22,8 +25,24 @@
   }
 </script>
 
+{#snippet join(knock: Knock)}
+  {let picked = $state<number>()}
+  {const seat = $derived(picked !== undefined && knock.seats.includes(picked) ? picked : knock.seats[0])}
+  <p class="line"><b>{t('wants_in', { name: knock.name })}</b></p>
+  <label class="which">
+    <span class="muted">{t('seat')}</span>
+    <select class="field" value={seat} onchange={(e) => (picked = Number(e.currentTarget.value))}>
+      {#each knock.seats as n (n)}<option value={n}>{n}</option>{/each}
+    </select>
+  </label>
+  <div class="two">
+    <button class="button main" onclick={() => desk.act(`knocks/${knock.id}/let-in`, { seat })}>{t('let_in')}</button>
+    <button class="button" onclick={() => desk.act(`knocks/${knock.id}/turn-away`)}>{t('turn_away')}</button>
+  </div>
+{/snippet}
+
 {#snippet head(task: Task)}
-  <button class="head" onclick={() => (desk.selected = task.seat)}>
+  <button class="head" onclick={() => open(task.seat)}>
     <span class="sign">{task.seat}</span><time>{ago(task.at)}</time>
   </button>
 {/snippet}
@@ -40,7 +59,9 @@
 {#if !desk.tasks.length}<p class="muted">{t('nothing_to_do')}</p>{/if}
 <ol>
   {#each desk.tasks as task (task.key)}
-    {#if 'order' in task}
+    {#if 'knock' in task}
+      <li class="talk">{@render join(task.knock)}</li>
+    {:else if 'order' in task}
       {const o = $derived(task.order)}
       <li class="slip">
         {@render head(task)}
@@ -66,7 +87,7 @@
         {@render head(task)}
         {#each task.talk.slice(-3) as m (m.id)}<p>{m.kind === 'call' ? t('staff_called') : m.body}</p>{/each}
         <div class="two">
-          <button class="button" onclick={() => desk.reply(task.seat)}>{t('reply')}</button>
+          <button class="button" onclick={() => (open(task.seat), (desk.replying = true))}>{t('reply')}</button>
           <button class="button" onclick={() => desk.act(`seats/${task.seat}/read`)}>{t('done')}</button>
         </div>
       </li>
@@ -181,7 +202,19 @@
     gap: 4px;
     margin-top: 8px;
   }
-  .talk .button {
+  .talk .button:not(.main) {
     background: var(--raised-2);
+  }
+  .which {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 8px;
+  }
+  .which .field {
+    width: auto;
+    height: max(40px, var(--tap));
+    padding: 0 12px;
+    font-weight: 500;
   }
 </style>

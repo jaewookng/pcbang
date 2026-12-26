@@ -1,8 +1,8 @@
 """What Windows itself says about the screen: which program is in front and where its window is, also
-after keys were pressed, the mouse was used or the app's window was told something. For windows.mjs:
-`look`, `press win+r tab`, `click 100 200`, `drag 100 200 50 80`, `tell minimize`, `tell close`,
-`place 40 30 900 600`, `front "Character Map"`, and `programs`, which lists what runs from the folder
-of the app."""
+after keys were pressed, the mouse was used or the app was told something. For pc.mjs: `look`,
+`press win+r tab`, `click 100 200`, `drag 100 200 50 80`, `tell minimize`, `tell close`, `tell sleep`,
+`tell off`, `icon left`, `icon right`, `place 40 30 900 600`, `front "Character Map"`, and `programs`,
+which lists what runs from the folder of the app."""
 
 import ctypes as c
 import json
@@ -17,7 +17,10 @@ user.GetWindowLongW.argtypes = [w.HWND, c.c_int]
 kernel.OpenProcess.restype = w.HANDLE
 KEYS = {"win": 0x5B, "alt": 0x12, "ctrl": 0x11, "shift": 0x10, "tab": 0x09, "esc": 0x1B, "f4": 0x73}
 EXSTYLE, TOPMOST, KEYUP = -20, 0x8, 0x2
-SYSCOMMAND, COMMANDS = 0x112, {"minimize": 0xF020, "close": 0xF060}  # what the buttons in its corner say
+# What Windows tells a program: which button in the corner of its window somebody has clicked, that the PC falls
+# asleep or turns off, and that somebody has clicked on its icon next to the clock.
+MESSAGES = {"minimize": (0x112, 0xF020), "close": (0x112, 0xF060), "sleep": (0x218, 4), "off": (0x16, 1)}
+ICON, CLICKS = 6002, {"left": 0x202, "right": 0x205}
 
 
 def path_of(process):
@@ -67,9 +70,12 @@ def look():
         return True
 
     user.EnumWindows(each, 0)
+    free = w.RECT()
+    user.SystemParametersInfoW(0x30, 0, c.byref(free), 0)
     return {
         "front": about(user.GetForegroundWindow()),
         "screen": [user.GetSystemMetrics(0), user.GetSystemMetrics(1)],
+        "free": [free.left, free.top, free.right, free.bottom],  # what the taskbar leaves of it
         "windows": [x for x in windows if x["at"][2] > 1 and x["at"][3] > 1],
     }
 
@@ -102,7 +108,11 @@ elif command == "drag":
         user.mouse_event(0x1, 0, 0, 0, 0)  # no way further, but Windows takes note of the new place
     user.mouse_event(0x4, 0, 0, 0, 0)
 elif command == "tell":
-    user.PostMessageW(app, SYSCOMMAND, COMMANDS[words[0]], 0)
+    # The library behind the app's window has another one, never seen, which listens for the end.
+    to = w.HWND(user.FindWindowW("Tao Thread Event Target", None)) if words[0] == "off" else app
+    user.PostMessageW(to, *MESSAGES[words[0]], 0)
+elif command == "icon":
+    user.PostMessageW(w.HWND(user.FindWindowW("tray_icon_app", None)), ICON, 0, CLICKS[words[0]])
 elif command == "place":
     user.ShowWindow(app, 9)  # restore
     user.MoveWindow(app, *map(int, words), True)

@@ -1,63 +1,13 @@
 // One evening through the real screens and the real server: pairing, joining, paying, eating, leaving.
-// Run it with `npm run story` after `npm run build`. It needs the server's .venv and Chrome, or Edge
-// on Windows, which is the engine the Windows app uses too. The counter is an iPad, with Safari's
-// engine if `npx playwright-core install webkit` has fetched it, or else with the same as the seats.
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
-import { join } from 'node:path'
-import { stripVTControlCharacters } from 'node:util'
+// Run it with `npm run story` after `npm run build`.
 import assert from 'node:assert/strict'
-import { chromium, webkit } from 'playwright-core'
+import { perform, step } from './stage.mjs'
 
-const windows = process.platform === 'win32'
-const folder = join(import.meta.dirname, '..', 'server')
-const python = process.env.PYTHON ?? join(folder, windows ? '.venv/Scripts/python.exe' : '.venv/bin/python')
 const port = 8794
-// Not `localhost`: browsers trust that name more than the LAN address that seats use.
-const base = `http://counter.test:${port}`
 
-const server = spawn(python, ['-m', 'pcbang', '--data', ':memory:', '--port', String(port), '--host', '127.0.0.1'], { cwd: folder })
-let log = ''
-server.stdout.on('data', (d) => (log += d))
-server.stderr.on('data', (d) => (log += d))
-server.on('error', (e) => (log += e))
-
-async function until(what, test) {
-  for (let i = 0; i < 150; i++) {
-    const value = await test()
-    if (value) return value
-    await new Promise((r) => setTimeout(r, 100))
-  }
-  throw new Error(`timed out: ${what}\n${log}`)
-}
-
-let browser, safari
-const problems = []
-
-/** Every screen gets a browser profile of its own, as if it were another PC. */
-async function open(path, options) {
-  const context = await (options.hasTouch ? safari : browser).newContext({ locale: 'en-US', ...options })
-  await context.addInitScript(() => (window.print = () => (window.printed = true))) // the real one waits for somebody
-  const page = await context.newPage()
-  page.setDefaultTimeout(8000)
-  page.on('pageerror', (e) => problems.push(`${path}: ${e.stack}`))
-  page.on('console', (m) => m.type() === 'error' && !/status of 4\d\d|ERR_CONNECTION_REFUSED|WebSocket/.test(m.text()) && problems.push(`${path}: ${m.text()}`))
-  await page.goto((options.hasTouch ? `http://127.0.0.1:${port}` : base) + path)
-  return page
-}
-const step = (name) => console.log(`  ${name}`)
-
-/** GitHub shows this form on the page of the run. */
-const annotation = (text) => '::error::' + stripVTControlCharacters(text).replaceAll('%', '%25').replaceAll('\r', '').replaceAll('\n', '%0A')
-
-try {
-  const password = (await until('password', () => log.match(/password is\s+(\S+)/)))[1]
-  await until('server', () => fetch(`http://127.0.0.1:${port}/api/ping`).then((r) => r.ok, () => false))
-  browser = await chromium.launch({ channel: windows ? 'msedge' : 'chrome', args: ['--host-resolver-rules=MAP counter.test 127.0.0.1'] })
-  safari = existsSync(webkit.executablePath()) ? await webkit.launch() : browser
-  console.log(`  the counter runs in ${safari.browserType().name()} ${safari.version()}, the seats in ${browser.version()}`)
-
-  const counter = await open('/counter', { viewport: { width: 1180, height: 796 }, hasTouch: true, isMobile: true })
+await perform(port, [], async ({ open, until, server, log }) => {
+  const password = (await until('password', () => log().match(/password is\s+(\S+)/)))[1]
+  const counter = await open(`http://127.0.0.1:${port}/counter`, { viewport: { width: 1180, height: 796 }, hasTouch: true, isMobile: true })
   const tile = (n) => counter.locator(`.tile[aria-label="Seat ${n}"]`)
   const slip = counter.locator('.seat')
   const rail = counter.locator('.rail')
@@ -76,7 +26,8 @@ try {
   await slip.getByRole('button', { name: 'Pair PC' }).tap()
   const code = (await slip.locator('.code').textContent()).trim()
   const seat = async (n) => {
-    const p = await open('/seat', { viewport: { width: 1366, height: 768 } })
+    // Not `localhost`: browsers trust that name more than the LAN address that seats use.
+    const p = await open(`http://counter.test:${port}/seat`, { viewport: { width: 1366, height: 768 } })
     await p.getByPlaceholder('Seat number').fill(String(n))
     await p.getByPlaceholder('Code').fill(code)
     await p.getByRole('button', { name: 'Pair' }).click()
@@ -281,15 +232,4 @@ try {
   await three.getByText('카운터와 연결이 끊겼습니다').waitFor()
   await counter.getByText('No connection to the counter').waitFor()
   step('server stopped: both screens say so')
-} catch (e) {
-  problems.unshift(e.stack)
-  const shots = join(import.meta.dirname, 'failed')
-  mkdirSync(shots, { recursive: true })
-  const pages = [...new Set([safari, browser])].flatMap((b) => b?.contexts() ?? []).flatMap((c) => c.pages())
-  for (const [i, page] of pages.entries()) await page.screenshot({ path: join(shots, `${i}.png`) }).catch(() => {})
-}
-server.kill()
-await browser?.close()
-if (safari !== browser) await safari?.close()
-for (const p of problems) console.log(process.env.GITHUB_ACTIONS ? annotation(p) : p)
-process.exit(problems.length ? 1 : 0)
+})

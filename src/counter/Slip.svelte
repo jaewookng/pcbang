@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { ArrowRightLeft, Pause, Play, Plug, Printer, X } from '@lucide/svelte'
+  import { ArrowRightLeft, Pause, Play, Plug, Printer, Unplug, X } from '@lucide/svelte'
   import { get } from '../lib/api'
   import { codeOf, countdown, duration, hoursMinutes, money, timeOfDay } from '../lib/format'
   import { pick, t, type Key } from '../lib/i18n.svelte'
+  import { gameName } from '../lib/names'
   import { leftOf, playedOf } from '../lib/time'
   import type { FloorSeat, Member, Message, Method, Session } from '../lib/types'
   import { desk } from './desk.svelte'
@@ -11,6 +12,7 @@
 
   const seat = $derived(desk.seat)
   const s = $derived(seat?.session)
+  const pc = $derived(desk.monitor?.pcs.find((pc) => pc.seat === seat?.id))
   const food = $derived(seat ? desk.unpaidFood(seat.id) : [])
 
   let who = $state('')
@@ -74,6 +76,11 @@
     await seatAct('settle', { method })
   }
 
+  /** Another PC that joined is no seat here any more, until it asks again. */
+  async function letGo() {
+    if (await desk.ask(t('let_go_sure', { seat: seat!.id }), t('let_go'))) await seatAct('let-go')
+  }
+
   async function send(event: SubmitEvent) {
     event.preventDefault()
     if (!(await seatAct('say', { body: reply }))) return
@@ -93,7 +100,7 @@
       <h2 class="sign">{seat.id}</h2>
       <div>
         <p class="state">{t(status(seat, s))}</p>
-        <p class="muted">{pick(desk.zone(seat.id)?.name ?? { en: '', ko: '' })}</p>
+        <p class="muted">{pc?.games.length ? gameName(pc.games.at(-1)!, desk.venue) : pc?.name || pick(desk.zone(seat.id)?.name ?? { en: '', ko: '' })}</p>
       </div>
       <button class="close" aria-label={t('back')} onclick={() => (desk.selected = undefined)}><X size={18} /></button>
     </header>
@@ -168,11 +175,14 @@
         {:else if s.state === 'active'}
           <button class="button" onclick={() => seatAct('pause')}><Pause size={16} />{t('pause')}</button>
         {/if}
-        {#if s.state !== 'settling' && !desk.only}<button class="button" onclick={() => (desk.moving = seat.id)}><ArrowRightLeft size={16} />{t('move')}</button>{/if}
+        {#if s.state !== 'settling' && (!desk.home || desk.real.length > 1)}<button class="button" onclick={() => (desk.moving = seat.id)}><ArrowRightLeft size={16} />{t('move')}</button>{/if}
         {#if s.ticket}<button class="button" onclick={() => print()}><Printer size={16} />{t('print_label')}</button>{/if}
       {/if}
-      {#if !seat.online && !desk.only}
+      {#if !seat.online && !desk.home}
         <button class="button" onclick={async () => (pairing = await desk.act('pairing-code'))}><Plug size={16} />{t('pair_pc')}</button>
+      {/if}
+      {#if desk.home && pc && !pc.host}
+        <button class="button" onclick={letGo}><Unplug size={16} />{t('let_go')}</button>
       {/if}
     </div>
     {#if pairing}

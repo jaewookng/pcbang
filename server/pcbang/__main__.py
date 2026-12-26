@@ -31,7 +31,7 @@ def main() -> int:
     if args.seat is not None and args.seat not in venue.seats:
         print(f"There is no seat {args.seat} on the floor plan.", file=sys.stderr)
         return 2
-    club = Club(venue, db.connect(":memory:" if args.demo else str(args.data)), only=args.seat)
+    club = Club(venue, db.connect(":memory:" if args.demo else str(args.data)), host=args.seat)
 
     if args.command == "password":
         password = getpass.getpass("New counter password: ") if sys.stdin.isatty() else sys.stdin.buffer.readline().decode().rstrip("\r\n")
@@ -64,13 +64,14 @@ def main() -> int:
         if args.seat is None:
             print(f"  Seats     {'  or  '.join(lan)}   in their browsers. On this PC: localhost:{port}\n")
         else:
-            print(f"  Seat {args.seat:<4} http://127.0.0.1:{port}/seat   on this PC. The other seats are only for show\n")
+            print(f"  Seat {args.seat:<4} http://127.0.0.1:{port}/seat   on this PC. The others are only for show until another PC joins\n")
     if args.seat is None:
         _stay_awake()
+        app = create_app(club, demo=args.demo)
+    else:
+        app = create_app(club, address=lambda: _counter_address(port), stay_awake=_stay_awake)
     # Short pings, so the counter sees within seconds that a seat PC has dropped out.
-    counter = None if args.seat is None else lambda: _counter_address(port)
-    uvicorn.run(create_app(club, demo=args.demo, address=counter), host=host, port=port, log_level="warning",
-                ws_ping_interval=5, ws_ping_timeout=10, timeout_graceful_shutdown=3)
+    uvicorn.run(app, host=host, port=port, log_level="warning", ws_ping_interval=5, ws_ping_timeout=10, timeout_graceful_shutdown=3)
     return 0
 
 
@@ -83,17 +84,17 @@ def _arguments() -> argparse.Namespace:
     p.add_argument("--port", type=int)
     kind = p.add_mutually_exclusive_group()
     kind.add_argument("--demo", action="store_true", help="try it out with made-up customers")
-    kind.add_argument("--seat", type=int, metavar="N", help="this PC is seat N, and the other seats are only for show")
+    kind.add_argument("--seat", type=int, metavar="N", help="this PC is seat N. The others are only for show until other PCs with the app join")
     return p.parse_args()
 
 
-def _stay_awake() -> None:
-    """A laptop falls asleep even while others play through it. This ends with the program."""
+def _stay_awake(on: bool = True) -> None:
+    """A PC falls asleep even while others play through it. This ends with the program."""
     if sys.platform == "win32":
         import ctypes
 
         continuous, system_required = 0x80000000, 0x00000001
-        ctypes.windll.kernel32.SetThreadExecutionState(continuous | system_required)
+        ctypes.windll.kernel32.SetThreadExecutionState(continuous | (system_required if on else 0))
 
 
 def _counter_address(port: int) -> str | None:

@@ -1,3 +1,4 @@
+import inspect
 import mimetypes
 import re
 import time
@@ -39,10 +40,12 @@ def pair(app, counter):
 
 
 def next_of(ws, kind):
-    while True:
+    patience = time.monotonic() + 15  # at least a beat comes every ten seconds
+    while time.monotonic() < patience:
         message = ws.receive_json()
         if message["type"] == kind:
             return message["data"]
+    raise AssertionError(f"no {kind}")
 
 
 def test_everything_at_the_counter_needs_staff(app):
@@ -52,13 +55,27 @@ def test_everything_at_the_counter_needs_staff(app):
     for method, path in routes:
         if path in ("/api/counter/sign-in", "/api/counter/sign-out"):
             continue
-        url = path.replace("{seat}", "1").replace("{order}", "1").replace("{account}", "1").replace("{payment}", "1").replace("{item}", "cola")
+        url = re.sub(r"\{\w+\}", "1", path)
         assert outsider.request(method, url, json={}).status_code == 401, path
+
+
+def test_nothing_touches_the_database_from_another_thread(app):
+    """FastAPI runs plain functions on threads of their own. Two of them at once broke the connection, which looked
+    as if somebody had been signed out."""
+
+    def calls(dependant):
+        yield dependant.call
+        for other in dependant.dependencies:
+            yield from calls(other)
+
+    ours = {call for route in app.routes if hasattr(route, "dependant") for call in calls(route.dependant)}
+    assert len(ours) > 40
+    assert [call.__qualname__ for call in ours if not inspect.iscoroutinefunction(call)] == []
 
 
 def test_everything_at_a_seat_needs_pairing(app):
     outsider = TestClient(app)
-    open_routes = {"/api/seat/pair"}
+    open_routes = {"/api/seat/pair", "/api/seat/knock"}
     for path in (r.path for r in app.routes if getattr(r, "path", "").startswith("/api/seat/") and r.path not in open_routes):
         assert outsider.post(path, json={}, headers={"X-Seat": "1"}).status_code == 401, path
         assert outsider.post(path + "?as=1", json={}).status_code == 401, path
@@ -254,7 +271,8 @@ def test_a_pc_in_use_stays_paired(pair, app):
 def alone(club, monkeypatch):
     """Seat 4 is real and runs the server. The others are only for show."""
     monkeypatch.setattr("pcbang.web.CLOCK_JUMP", 10**9)
-    club.only = 4
+    club.host = 4
+    club.find_pcs()
     return create_app(club, address=lambda: "http://192.168.0.10:8787")
 
 
@@ -267,9 +285,9 @@ def socket(client, path):
     return client.websocket_connect(f"ws://{client.base_url.netloc.decode()}{path}")
 
 
-def test_the_only_seat_is_the_pc_that_runs_the_server(alone):
+def test_the_pc_that_runs_the_server_is_a_seat(alone):
     with TestClient(alone, **HERE) as here:
-        assert here.get("/api/ping").json()["only"] == 4, "the app tells its own server from any other by this"
+        assert here.get("/api/ping").json()["host"] == 4, "the app tells its own server from any other by this"
         with socket(here, "/ws/seat") as ws:
             assert next_of(ws, "seat")["seat"] == 4
             assert next_of(ws, "beat") == "http://192.168.0.10:8787"

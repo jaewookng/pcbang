@@ -6,20 +6,23 @@
   import { countdown, money } from '../lib/format'
   import { t } from '../lib/i18n.svelte'
   import { clock } from '../lib/line.svelte'
+  import { gameName } from '../lib/names'
   import { inShell, shell } from '../lib/shell'
   import TimeBar from '../lib/TimeBar.svelte'
   import { leftOf, playedOf, shareOf, toneOf } from '../lib/time'
-  import type { SeatView } from '../lib/types'
+  import type { SeatView, Venue, Watched } from '../lib/types'
 
-  type Props = { view: SeatView; act: (path: string) => Promise<boolean>; home: () => void }
-  let { view, act, home }: Props = $props()
+  type Props = { venue: Venue; view: SeatView; pc: Watched | undefined; act: (path: string) => Promise<boolean>; home: () => void }
+  let { venue, view, pc, act, home }: Props = $props()
 
   const session = $derived(view.session)
   const prepaid = $derived(session?.mode === 'prepaid')
-  const tone = $derived(session ? toneOf(session) : 'plain')
+  const closing = $derived(pc?.closing_at && pc.games.length ? pc.closing_at : 0)
+  const tone = $derived(closing ? 'over' : session ? toneOf(session) : 'plain')
   const cooking = $derived(view.orders.some((o) => o.kind === 'food' && o.state === 'preparing'))
 
   const shown = $derived.by(() => {
+    if (closing) return { time: countdown(closing - clock.now), note: t('closing_game', { game: gameName(pc!.games.at(-1)!, venue) }) }
     if (!session) return { note: t('seat_free') }
     if (session.state === 'expired') return { time: countdown((session.hold_until ?? 0) - clock.now), note: t('time_is_up') }
     if (session.state === 'settling') return { due: money(session.due), note: t('pay_at_counter') }

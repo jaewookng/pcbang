@@ -52,9 +52,10 @@ export function chime() {
   }
 }
 
+/** Somebody may write in another language than the one this screen is in. */
 export function say(text: string) {
   if (!('speechSynthesis' in window)) return
   const line = new SpeechSynthesisUtterance(text)
-  line.lang = lang.code === 'ko' ? 'ko-KR' : 'en-US'
+  line.lang = /[가-힣]/.test(text) || (lang.code === 'ko' && !/[a-z]/i.test(text)) ? 'ko-KR' : 'en-US'
   speechSynthesis.speak(line)
 }
