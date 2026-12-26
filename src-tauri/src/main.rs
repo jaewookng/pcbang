@@ -12,6 +12,7 @@ mod games;
 mod gate;
 mod home;
 mod job;
+mod keyboard;
 mod others;
 mod pc;
 mod programs;
@@ -269,6 +270,12 @@ fn set_mode(window: WebviewWindow, shell: State<Shell>, mode: Mode) -> tauri::Re
     Ok(())
 }
 
+/// From the strip back to the game, if one is open.
+#[tauri::command(async)]
+fn back(shell: State<Shell>) {
+    shell.watch.back();
+}
+
 /// Moves the strip along with the mouse until its button is let go.
 #[tauri::command]
 fn drag(window: WebviewWindow) -> tauri::Result<()> {
@@ -329,7 +336,7 @@ fn main() {
             }
         }))
         .invoke_handler(tauri::generate_handler![
-            connect, others, be_host, join, installed, launch, set_mode, drag, about, start_with_windows, choose, hide, quit, speak
+            connect, others, be_host, join, installed, launch, set_mode, back, drag, about, start_with_windows, choose, hide, quit, speak
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

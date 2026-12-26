@@ -13,6 +13,7 @@ use crate::crashes::{self, Crash};
 use crate::games::Games;
 use crate::gate::{Act, Gate, Rule, Why};
 use crate::home::There;
+use crate::keyboard::{Keyboard, Window};
 use crate::programs::{self, Programs};
 use crate::vitals::{self, Vitals};
 
@@ -56,6 +57,7 @@ pub struct Watch {
 
 struct State {
     gate: Gate,
+    keyboard: Keyboard,
     /// The programs of each open game.
     open: BTreeMap<String, Vec<u32>>,
     answer: Option<(Rule, Instant)>,
@@ -77,6 +79,7 @@ impl Watch {
     pub fn new(games: Arc<Games>) -> Self {
         let state = State {
             gate: Gate::default(),
+            keyboard: Keyboard::default(),
             open: BTreeMap::new(),
             answer: None,
             events: Vec::new(),
@@ -143,6 +146,9 @@ impl Watch {
             state.open.clone_from(&open);
             state.gate.look(step, &ages, rule)
         };
+        if acts.is_empty() {
+            self.hand_over(&open);
+        }
         let event = |kind, id: String, why| {
             let name = games.iter().find(|g| g.id == id).map(|g| g.name.clone()).unwrap_or_default();
             Event { kind, id, name, why }
@@ -160,6 +166,26 @@ impl Watch {
         }
         self.state.lock().unwrap().events.extend(events.iter().cloned());
         events
+    }
+
+    /// To a game that has come up behind the strip.
+    fn hand_over(&self, open: &BTreeMap<String, Vec<u32>>) {
+        let (front, strip) = programs::front();
+        let next = self.state.lock().unwrap().keyboard.look(&windows(open), front, strip);
+        if let Some(window) = next {
+            programs::bring_up(window);
+        }
+    }
+
+    /// From the strip back to the game, if one is open.
+    pub fn back(&self) {
+        let last = {
+            let state = self.state.lock().unwrap();
+            state.keyboard.back(&windows(&state.open))
+        };
+        if let Some(window) = last {
+            programs::bring_up(window);
+        }
     }
 
     /// Tells the server how things are, and learns whether games may run.
@@ -213,6 +239,7 @@ impl Watch {
             return Err("no_code");
         }
         state.gate.open(id, rule.and_then(|r| r.session));
+        state.keyboard.open(id);
         Ok(())
     }
 
@@ -237,6 +264,13 @@ impl Watch {
 /// As Windows calls it.
 pub fn pc_name() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into())
+}
+
+/// The windows of the open games, from the uppermost down.
+fn windows(open: &BTreeMap<String, Vec<u32>>) -> Vec<Window> {
+    let programs: Vec<_> = open.values().flatten().copied().collect();
+    let game = |program| open.iter().find(|(_, all)| all.contains(&program)).map(|(id, _)| id.clone());
+    programs::windows(&programs).into_iter().filter_map(|(program, window)| Some((game(program)?, window))).collect()
 }
 
 #[cfg(test)]

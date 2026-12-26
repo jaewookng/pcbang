@@ -9,6 +9,7 @@
     "allow-installed",
     "allow-launch",
     "allow-set-mode",
+    "allow-back",
     "allow-drag",
     "allow-about",
     "allow-start-with-windows",

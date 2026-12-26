@@ -154,6 +154,14 @@ await perform(port, ['--seat', '7'], async ({ open, until, server }) => {
   await ipad.locator('.day .band.game').nth(1).waitFor({ state: 'attached' })
   step('an hour for each, with a code that only works at its seat. The iPad sees who plays what')
 
+  await seven.getByRole('button', { name: 'Open the home screen' }).click()
+  await seven.evaluate(() => (calls.length = 0))
+  await seven.getByRole('button', { name: 'Back to game' }).click()
+  await until('it leads to the game', async () => (await asked(seven, 'back')).length === 1)
+  assert.deepEqual(await seven.evaluate(() => [calls[0], calls.at(-1)[0]]), [['set_mode', { mode: 'strip' }], 'back'])
+  await seven.locator('.dock').waitFor()
+  step('from the home screen back to the game: first the strip, and then the game gets the keyboard')
+
   await watch(7).getByRole('button', { name: 'Dinner is ready' }).tap()
   await seven.getByText('Counter: Dinner is ready').waitFor()
   await watch(12).getByLabel('Say something at seat 12').fill('Five more minutes')

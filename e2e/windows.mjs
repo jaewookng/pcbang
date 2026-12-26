@@ -129,6 +129,12 @@ await pc.perform(async () => {
   for (const [name, title] of [...pc.GAMES, ...pc.PROGRAMS]) {
     const took = pc.stopwatch()
     await click(board(name))
+    if (name === 'Fortnite') {
+      await pc.inFront(/^FortniteLauncher\.exe$/, 40)
+      await pc.pause(2000) // until the app has seen that this one has the keyboard
+      const { front } = await click(page.locator('.dock .time')) // after that, Windows does not give it to the game
+      await check('the strip while a game is loading', () => assert.equal(front.kind, 'Tauri Window', pc.named(front)))
+    }
     await pc.inFront(title, 40)
     const playing = pc.look()
     const seconds = took()
@@ -174,6 +180,10 @@ await pc.perform(async () => {
   await until('the page follows', () => pc.fills(placed).then(() => true), 5)
   await click(button('Back to game'))
   await pc.strip()
+  await check('the way back to a game that fills the screen', () => pc.inFront(/^Overwatch\.exe$/, 5))
+  await click(button('Call staff'))
+  await check('the game after a click on the strip', () => pc.inFront(/^Overwatch\.exe$/, 5))
+  await counter.locator('.tasks').getByText('Staff called').waitFor()
   await check('a smaller window', () => home(placed))
   await button('Back to game').click()
   await endSession(7)

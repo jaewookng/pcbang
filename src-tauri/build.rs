@@ -10,6 +10,7 @@ fn main() {
             "installed",
             "launch",
             "set_mode",
+            "back",
             "drag",
             "about",
             "start_with_windows",

@@ -1,4 +1,5 @@
-//! The programs that run on this PC, and how to end one. Only the games among them are ever looked at twice.
+//! The programs that run on this PC, their windows, and how to end one. Only the games among them are ever looked at
+//! twice.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -12,7 +13,7 @@ pub struct Program {
     pub age: Duration,
 }
 
-pub use platform::{ask_to_close, end, Programs};
+pub use platform::{ask_to_close, bring_up, end, front, windows, Programs};
 
 #[cfg(windows)]
 mod platform {
@@ -26,7 +27,10 @@ mod platform {
     use windows::Win32::System::Threading::{
         GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetForegroundWindow, GetWindowLongW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SetForegroundWindow, ShowWindowAsync,
+        GWL_EXSTYLE, SW_RESTORE, WINDOW_EX_STYLE, WM_CLOSE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    };
 
     use super::Program;
 
@@ -97,23 +101,74 @@ mod platform {
         UNIX_EPOCH.checked_add(Duration::from_millis((ticks / 10_000).checked_sub(11_644_473_600_000)?))
     }
 
-    /// The same as the X of the window, so a game can still ask whether to save.
-    pub fn ask_to_close(programs: &[u32]) {
-        unsafe extern "system" fn each(window: HWND, programs: LPARAM) -> BOOL {
+    /// All windows that can be seen, from the uppermost down, and the program of each.
+    fn all_windows() -> Vec<(u32, HWND)> {
+        unsafe extern "system" fn each(window: HWND, all: LPARAM) -> BOOL {
             // SAFETY: this is the list that EnumWindows was given below, which waits until this is done.
             unsafe {
-                let programs = &*(programs.0 as *const &[u32]);
-                let mut id = 0;
-                GetWindowThreadProcessId(window, Some(&mut id));
-                if programs.contains(&id) && IsWindowVisible(window).as_bool() {
-                    let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+                if IsWindowVisible(window).as_bool() {
+                    (*(all.0 as *mut Vec<(u32, HWND)>)).push((program_of(window), window));
                 }
             }
             true.into()
         }
+        let mut all: Vec<(u32, HWND)> = Vec::new();
         // SAFETY: the list outlives the call.
         unsafe {
-            let _ = EnumWindows(Some(each), LPARAM(&raw const programs as isize));
+            let _ = EnumWindows(Some(each), LPARAM(&raw mut all as isize));
+        }
+        all
+    }
+
+    fn program_of(window: HWND) -> u32 {
+        let mut id = 0;
+        // SAFETY: the number outlives the call, and stays 0 if the window is gone.
+        unsafe {
+            GetWindowThreadProcessId(window, Some(&mut id));
+        }
+        id
+    }
+
+    fn is(window: HWND, style: WINDOW_EX_STYLE) -> bool {
+        // SAFETY: a plain call, which returns 0 if the window is gone.
+        unsafe { GetWindowLongW(window, GWL_EXSTYLE) as u32 & style.0 != 0 }
+    }
+
+    /// The same as the X of the window, so a game can still ask whether to save.
+    pub fn ask_to_close(programs: &[u32]) {
+        for (_, window) in all_windows().into_iter().filter(|(program, _)| programs.contains(program)) {
+            // SAFETY: a plain message, which nobody gets if the window is gone.
+            unsafe {
+                let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+
+    /// The windows of these programs that somebody may want to use, from the uppermost down, and the program of each.
+    pub fn windows(programs: &[u32]) -> Vec<(u32, isize)> {
+        if programs.is_empty() {
+            return Vec::new();
+        }
+        let wanted = |(program, window): &(u32, HWND)| programs.contains(program) && !is(*window, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+        all_windows().into_iter().filter(wanted).map(|(program, window)| (program, window.0 as isize)).collect()
+    }
+
+    /// The window that has the keyboard, and whether it is the strip: nothing else of this app is on top of all others.
+    pub fn front() -> (isize, bool) {
+        // SAFETY: a plain call.
+        let window = unsafe { GetForegroundWindow() };
+        (window.0 as isize, program_of(window) == std::process::id() && is(window, WS_EX_TOPMOST))
+    }
+
+    /// Gives a window the keyboard. Windows only lets a program do so that has it.
+    pub fn bring_up(window: isize) {
+        let window = HWND(window as _);
+        // SAFETY: plain calls, which do nothing if the window is gone.
+        unsafe {
+            if IsIconic(window).as_bool() {
+                let _ = ShowWindowAsync(window, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(window);
         }
     }
 
@@ -143,6 +198,16 @@ mod platform {
     pub fn ask_to_close(_: &[u32]) {}
 
     pub fn end(_: u32) {}
+
+    pub fn windows(_: &[u32]) -> Vec<(u32, isize)> {
+        Vec::new()
+    }
+
+    pub fn front() -> (isize, bool) {
+        (0, false)
+    }
+
+    pub fn bring_up(_: isize) {}
 }
 
 #[cfg(all(test, windows))]
@@ -159,6 +224,7 @@ mod tests {
         assert!(ping.file.eq_ignore_ascii_case("ping.exe") && ping.path.as_ref().is_some_and(|p| p.is_file()), "{} at {:?}", ping.file, ping.path);
         assert!(ping.age < Duration::from_secs(60) && all.iter().any(|p| p.id == std::process::id()));
         ask_to_close(&[child.id()]);
+        assert!(windows(&[child.id()]).is_empty() && !front().1, "it has no window, and this is not the strip");
         end(child.id());
         assert_eq!(child.wait().unwrap().code(), Some(1));
         assert!(programs.look().iter().all(|p| p.id != child.id()));

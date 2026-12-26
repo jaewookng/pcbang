@@ -31,6 +31,11 @@
   })
   let called = $state(false)
 
+  async function call() {
+    called = await act('call')
+    void shell.back() // the click took the keyboard from the game
+  }
+
   /** The strip may be over something the customer needs, so it can be pushed aside. */
   function grab(event: PointerEvent) {
     if (event.pointerType === 'mouse' && event.button === 0 && !(event.target as Element).closest('button')) void shell.drag()
@@ -46,7 +51,7 @@
     {#if session && prepaid && tone !== 'over'}<TimeBar share={shareOf(session)} {tone} />{/if}
     <p class="muted">{shown.note}</p>
   </div>
-  <button aria-label={t('call_staff')} title={t('call_staff')} disabled={called} onclick={async () => (called = await act('call'))}><BellRing size={18} /></button>
+  <button aria-label={t('call_staff')} title={t('call_staff')} disabled={called} onclick={call}><BellRing size={18} /></button>
   <button aria-label={t('open_home')} title={t('open_home')} onclick={home}><Maximize2 size={18} /></button>
 </div>
 

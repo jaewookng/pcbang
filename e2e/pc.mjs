@@ -240,14 +240,15 @@ export async function openCounter(address) {
 // ---- games ------------------------------------------------------------------------------------
 
 export const elsewhere = 'C:\\Other games'
-/** What the launchers are told, and the game that they open then. */
+/** What the launchers are told, and what they open then. Fortnite has a launcher of its own, which opens the game. */
 const STARTS = {
   '--launch-product=valorant --launch-patchline=live': 'Riot Games\\VALORANT\\live\\ShooterGame\\Binaries\\Win64\\VALORANT-Win64-Shipping.exe',
   '--exec=launch Pro': 'Overwatch\\_retail_\\Overwatch.exe',
   '-applaunch 730': 'Library\\steamapps\\common\\Counter-Strike Global Offensive\\game\\bin\\win64\\cs2.exe',
   '-applaunch 1145350': 'Library\\steamapps\\common\\Hades II\\Ship\\Hades2.exe',
   '-applaunch 2357570': 'Library\\steamapps\\common\\Overwatch\\Overwatch.exe',
-  'com.epicgames.launcher://apps/fn%3A4fe75bbc%3AFortnite?action=launch&silent=true': 'Fortnite\\FortniteGame\\Binaries\\Win64\\FortniteClient-Win64-Shipping.exe',
+  'com.epicgames.launcher://apps/fn%3A4fe75bbc%3AFortnite?action=launch&silent=true': 'Fortnite\\FortniteGame\\Binaries\\Win64\\FortniteLauncher.exe',
+  'FortniteLauncher.exe': 'Fortnite\\FortniteGame\\Binaries\\Win64\\FortniteClient-Win64-Shipping.exe',
 }
 /** The file of a game, for opening it without PC Bang. */
 export const file = (told) => join(elsewhere, STARTS[told])
@@ -266,25 +267,34 @@ export const PROGRAMS = [
   ['Web browser', /Edge$|^msedge\.exe$/],
 ]
 
-/** Plays all launchers and games. A launcher opens the game that it is told to, a second later. Everything else is a
- *  window that has its name and what it was told as a title. One that is stubborn does not close when asked. */
+/** Plays all launchers and games. A launcher opens the game that it is told to, a second later, and a game's own one
+ *  shows a window for six seconds before that. Everything else is a window that has its name and what it was told as
+ *  a title. One that is stubborn does not close when asked. Overwatch fills the screen: it goes to the taskbar as soon
+ *  as it loses the keyboard. */
 const STAND_IN = `
 using System.Diagnostics;
 using System.IO;
 using System.Windows.Forms;
 static class StandIn {
   static void Main(string[] told) {
-    string words = string.Join(" ", told), me = Application.ExecutablePath, starts = @"${elsewhere}\\starts.txt";
+    string words = string.Join(" ", told), me = Path.GetFileName(Application.ExecutablePath), starts = @"${elsewhere}\\starts.txt", game = null;
     if (File.Exists(starts))
       foreach (string line in File.ReadAllLines(starts)) {
         string[] parts = line.Split('|');
-        if (parts[0] != words) continue;
-        System.Threading.Thread.Sleep(1000);
-        Process.Start(parts[1]);
-        return;
+        if (parts[0] == (words == "" ? me : words)) game = parts[1];
       }
-    var window = new Form { Text = (Path.GetFileName(me) + " " + words).Trim(), WindowState = FormWindowState.Maximized };
+    var window = new Form { Text = (me + " " + words).Trim(), WindowState = FormWindowState.Maximized };
+    if (game != null && words != "") {
+      System.Threading.Thread.Sleep(1000);
+      Process.Start(game);
+      return;
+    }
+    if (game != null) {
+      var loading = new Timer { Interval = 6000, Enabled = true };
+      loading.Tick += (sender, e) => { loading.Stop(); Process.Start(game); window.Close(); };
+    }
     if (words == "stubborn") window.FormClosing += (sender, closing) => closing.Cancel = true;
+    if (me == "Overwatch.exe") window.Deactivate += (sender, e) => window.WindowState = FormWindowState.Minimized;
     Application.Run(window);
   }
 }`

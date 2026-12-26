@@ -9,7 +9,7 @@ import { app, board, button, check, click, page, step, until } from './pc.mjs'
 const overwatch = pc.file('--exec=launch Pro')
 const cs2 = pc.file('-applaunch 730')
 const hades = pc.file('-applaunch 1145350')
-const fortnite = pc.file('com.epicgames.launcher://apps/fn%3A4fe75bbc%3AFortnite?action=launch&silent=true')
+const fortnite = pc.file('FortniteLauncher.exe')
 const wallpaper = join(pc.elsewhere, 'Library', 'steamapps', 'common', 'wallpaper_engine', 'wallpaper64.exe')
 
 /** Opens a program without PC Bang, as with a shortcut on the desktop. */

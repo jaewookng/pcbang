@@ -164,6 +164,14 @@
     }
   }
 
+  /** Shrinks to the strip. That alone would leave a game that fills the screen on the taskbar. */
+  async function dock() {
+    docked = true
+    if (!playing) return
+    await shell.setMode('strip')
+    await shell.back()
+  }
+
   async function launch(game: string) {
     if (!inShell) {
       show(t('only_in_windows'))
@@ -197,7 +205,7 @@
   {:else if !session || !open}
     <Lock {venue} {view} {address} {pin} {programs} {stopped} {act} {launch} {about} />
   {:else}
-    <Home {venue} {view} {session} {soldOut} {programs} {look} pc={watched?.pc} {act} {launch} {show} {playing} {about} dock={() => (docked = true)} />
+    <Home {venue} {view} {session} {soldOut} {programs} {look} pc={watched?.pc} {act} {launch} {show} {playing} {about} {dock} />
     {#if stopped}
       {const game = $derived(gameName(stopped, venue))}
       <div class="stopped" role="alert">

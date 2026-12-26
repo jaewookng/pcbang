@@ -28,6 +28,8 @@ export const shell = {
   launch: (game: string) => ask<void>('launch', { game }),
   /** An ordinary window, or the strip on top of the game. */
   setMode: (mode: 'window' | 'strip') => ask<void>('set_mode', { mode }),
+  /** From the strip to the game, if one is open. The app of another PC may be too old to know how. */
+  back: () => ask<void>('back').catch(() => undefined),
   /** Call it while the mouse button is down on the strip. */
   drag: () => ask<void>('drag'),
   about: () => ask<About>('about'),
