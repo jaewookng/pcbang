@@ -1,26 +1,25 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 import pytest
 
 from pcbang import db
-from pcbang.club import Club
-from pcbang.venue import parse
+from pcbang.house import House
 
-RAW = {
-    "name": "Test",
-    "floor": {"plan": "1 2 3 . 4\ncounter counter . . 5"},
-    "zones": [{"name": "Standard", "seats": "1-3", "per_hour": 1500}, {"name": "Premium", "seats": "4,5", "per_hour": 3000}],
-    "packages": [{"minutes": 60, "price": 1500}, {"minutes": 180, "price": 4000}],
-    "postpaid": {"unit_minutes": 10, "minimum": 1000, "round_to": 100},
-    "session": {"hold_minutes": 3},
-    "games": [{"id": "lol", "name": "League of Legends"}],
-    "menu": [{"category": "Ramen", "items": [{"id": "ramen", "name": {"en": "Ramen", "ko": "라면"}, "price": 4000}, {"id": "cola", "name": "Cola", "price": 2000}]}],
-}
+ZONE = "Europe/Berlin"
 
 
 class Clock:
+    """Starts on a Wednesday, half an hour after the hours for games have begun."""
+
     def __init__(self):
-        self.t = 1_800_000_000
+        self.t = self.at("2027-01-13 15:30")
 
     def __call__(self):
+        return self.t
+
+    def at(self, text: str) -> int:
+        self.t = int(datetime.fromisoformat(text).replace(tzinfo=ZoneInfo(ZONE)).timestamp())
         return self.t
 
     def forward(self, minutes=0, seconds=0):
@@ -33,20 +32,30 @@ def clock():
 
 
 @pytest.fixture
-def club(clock):
-    return Club(parse(RAW), db.connect(":memory:"), clock)
-
-
-def seat_with_code(club, seat, minutes=60):
-    """A guest who bought time and typed in the code. Returns the code."""
-    code = club.sell_ticket(seat, minutes)
-    club.use_ticket(seat, code)
-    return code
+def house(clock):
+    return House(db.connect(":memory:"), clock)
 
 
 @pytest.fixture
-def mina(club):
-    """A member with an hour on the account."""
-    account = club.join("mina", "ramen123", "Mina")
-    club.sell_time(account, 60, "card")
-    return account
+def mina(house):
+    """Runs the server."""
+    return house.new_family("Mina", "secret", "Home", ZONE, "en", owner=True)
+
+
+@pytest.fixture
+def noah(house, mina):
+    """From another family."""
+    return house.accept(house.invite(mina, "family")["code"], "Noah", "secret", "Elsewhere", ZONE, "en")
+
+
+def pc_at(house, who, name="Kid"):
+    """A seat with a PC. Returns its number, its id and the PC's key."""
+    number = house.add_seat(who, name)
+    return number, *house.join(house.join_code(who, number)["code"], "DESKTOP-1")
+
+
+@pytest.fixture
+def seven(house, mina):
+    number, seat, _ = pc_at(house, mina)
+    assert number == 7
+    return seat

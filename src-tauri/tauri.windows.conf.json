@@ -1,5 +1,6 @@
 {
   "bundle": {
-    "resources": { "games.json": "games.json", "server/": "server/" }
+    "resources": { "games.json": "games.json", "server/": "server/" },
+    "externalBin": ["binaries/pcbang-guard"]
   }
 }

@@ -1,100 +1,102 @@
-import { post, Problem } from '../lib/api'
-import { spoken, useCurrency } from '../lib/format'
-import { t, useVenueLanguage, type Key } from '../lib/i18n.svelte'
+import { tick } from 'svelte'
+import { get, post, Problem } from '../lib/api'
+import { clock } from '../lib/clock.svelte'
+import { duration, items, spoken, useZone } from '../lib/format'
+import { t, useFamilyLanguage } from '../lib/i18n.svelte'
+import { lettering } from '../lib/lettering'
 import { Line } from '../lib/line.svelte'
-import { gameName } from '../lib/names'
 import { explain } from '../lib/problem'
+import { gameName } from '../lib/signs'
 import { chime, say } from '../lib/sound.svelte'
-import type { Alert, FloorSeat, FloorView, Knock, MonitorView, Order, Venue } from '../lib/types'
+import { stopName } from '../lib/stopcodes'
+import type { Alert, Ask, House, Me, Message, Order, Pc } from '../lib/types'
 
-type Question = { text: string; yes: string; no: string; answer: (yes: boolean) => void }
+type News = ({ type: 'house' } & House) | { type: 'live'; pcs: Record<number, Pc> } | ({ type: 'alert' } & Alert) | { type: 'beat' }
+type Label = { seat: number; name: string; code: string; minutes: number }
+type Question = { text: string; yes: string; answer: (yes: boolean) => void }
 
-/** Something that waits for staff. */
-export type Task = { key: string; at: number; seat: number } & ({ order: Order } | { talk: FloorSeat['unread'] } | { due: number } | { knock: Knock })
+export const TABS = ['today', 'hours', 'games', 'codes', 'talk', 'pc'] as const
+export type Tab = (typeof TABS)[number]
+
+/** Something that waits for an adult. */
+export type Task = { key: string; at: number; seat: number } & ({ ask: Ask } | { order: Order } | { said: Message[] })
 
 /** What the counter knows and has open. There is one counter per window, so there is one desk. */
 class Desk {
-  venue = $state.raw<Venue>()
-  floor = $state.raw<FloorView>()
-  monitor = $state.raw<MonitorView>()
-  soldOut = $state.raw<string[]>([])
-  selected = $state<number>()
-  moving = $state<number>()
-  replying = $state(false)
+  me = $state.raw<Me>()
+  house = $state.raw<House>()
+  pcs = $state.raw<Record<number, Pc>>({})
+  /** On a phone the list of seats and what is open beside it take turns. */
+  open = $state<{ seat: number } | 'settings' | 'new'>()
+  tab = $state<Tab>('today')
   toast = $state('')
   question = $state.raw<Question>()
+  /** What the printer gets. */
+  label = $state.raw<Label>()
   sound = $state(localStorage.getItem('sound') !== 'off')
   #toastTimer?: ReturnType<typeof setTimeout>
 
-  line = new Line('/ws/counter', (type, data) => {
-    if (type === 'venue') {
-      this.venue = data
-      useCurrency(data.currency)
-      useVenueLanguage(data.language)
-    } else if (type === 'floor') {
-      const first = !this.floor
-      this.floor = data
-      if (first && this.home) this.selected = this.real[0]?.id
-    } else if (type === 'sold_out') this.soldOut = data
-    else if (type === 'monitor') this.monitor = data
-    else if (type === 'alert') this.#announce(data)
+  line = new Line<News>('/ws/counter', (news) => {
+    if (news.type === 'house') {
+      useZone(news.family.zone)
+      useFamilyLanguage(news.family.language)
+      this.house = news
+      if (!this.me) get('me').then((me) => (this.me = me), () => {})
+    } else if (news.type === 'live') this.pcs = news.pcs
+    else if (news.type === 'alert') this.#announce(news)
   })
 
-  seat = $derived(this.floor?.seats.find((s) => s.id === this.selected))
-  /** A PC bang at home: only some of the seats have a PC, and the others are for show. */
-  home = $derived(!!this.floor?.seats.some((s) => s.for_show))
-  real = $derived(this.floor?.seats.filter((s) => !s.for_show) ?? [])
-  /** Why the PC with the server fell silent, if it said so. Then nobody has to worry about the lost line. */
-  goodbye = $derived(this.monitor?.pcs.find((pc) => pc.host)?.gone)
-
-  /** What a label for the selected seat says. */
-  label = $derived.by(() => {
-    const { id, ticket, session, for_show } = this.seat ?? {}
-    if (!id || for_show) return
-    if (ticket) return { seat: id, code: ticket.code, minutes: Math.floor(ticket.left / 60) }
-    if (session?.ticket) return { seat: id, code: session.ticket }
-  })
-
-  /** Everything that waits for staff in one line, oldest first. */
+  /** Everything that waits for an adult, the oldest first. */
   tasks = $derived.by((): Task[] => {
-    if (!this.floor) return []
-    const { orders, seats, knocks } = this.floor
-    const settling = seats.filter((s) => s.session?.state === 'settling')
+    if (!this.house) return []
+    const { asks, orders, seats } = this.house
+    const said = (messages: Message[]) => messages.filter((m) => !m.sender && !m.seen)
     return [
-      ...knocks.map((knock) => ({ key: `k${knock.id}`, at: 0, seat: 0, knock })),
-      // A seat that is paying gets one ticket for everything, below.
-      ...orders.filter((o) => !(o.state === 'served' && settling.some((s) => s.id === o.seat))).map((order) => ({ key: `o${order.id}`, at: order.created_at, seat: order.seat, order })),
-      ...seats.filter((s) => s.unread.length).map((s) => ({ key: `m${s.id}`, at: s.unread[0]!.at, seat: s.id, talk: s.unread })),
-      ...settling.map((s) => ({ key: `s${s.id}`, at: s.session!.started_at + s.session!.used, seat: s.id, due: s.session!.due })),
+      ...asks.map((ask) => ({ key: `a${ask.id}`, at: ask.at, seat: ask.seat, ask })),
+      ...orders.map((order) => ({ key: `o${order.id}`, at: order.at, seat: order.seat, order })),
+      ...seats.filter((s) => s.unread).map((s) => ({ key: `m${s.number}`, at: said(s.messages)[0]?.at ?? clock.now, seat: s.number, said: said(s.messages) })),
     ].sort((a, b) => a.at - b.at)
   })
 
-  #announce(alert: Alert) {
-    const text = this.#words(alert)
-    // Whatever waits for staff has a card of its own. The rest would only be heard.
-    if (!['order', 'time', 'call', 'message', 'settling', 'knock'].includes(alert.kind)) this.show(text)
-    this.ring(text)
+  seat(number: number) {
+    return this.house?.seats.find((s) => s.number === number)
   }
 
-  #words(alert: Alert): string {
-    const { kind, seat } = alert
+  name = (number: number) => this.seat(number)?.name ?? String(number)
+
+  show(seat: number, tab?: Tab) {
+    this.open = { seat }
+    if (tab) this.tab = tab
+  }
+
+  #announce(alert: Alert) {
+    const text = this.#words(alert, duration)
+    // Whatever waits for an adult has a slip of its own. The rest would only be heard.
+    if (!['ask', 'order', 'call', 'message'].includes(alert.kind)) this.tell(text)
+    // These two happen many times on some evenings, and there is nothing to do about them.
+    if (alert.kind !== 'blocked' && alert.kind !== 'code') this.ring(this.#words(alert, spoken))
+  }
+
+  #words(alert: Alert, time: (minutes: number) => string): string {
+    const { kind, name } = alert
+    const game = alert.game ? gameName(alert.game) : ''
     switch (kind) {
-      case 'bye':
-        return t(`say_bye_${alert.why}`, { seat })
-      case 'crash':
-        return t(alert.code ? 'say_crash' : 'say_power_loss', { seat })
-      case 'stopped':
-        return t(alert.why === 'no_code' ? 'say_stopped_no_code' : 'say_stopped_elsewhere', { seat, game: gameName(alert.game, this.venue) })
+      case 'ask':
+        return t('say_ask', { name, time: time(alert.minutes ?? 0) })
+      case 'code':
+        return t('say_code', { name, time: time(alert.minutes ?? 0) })
+      case 'order':
+        return t('say_order', { name, items: items((alert as unknown as Order).items) })
+      case 'message':
+        return t('say_message', { name, text: alert.body ?? '' })
+      case 'blocked':
+        return t(alert.why === 'elsewhere' ? 'say_blocked_elsewhere' : 'say_blocked', { name, game })
       case 'stuck':
-        return t('say_stuck', { seat, game: gameName(alert.game, this.venue) })
-      case 'away':
-      case 'long':
-      case 'food':
-        return t(`say_${kind}`, { seat, time: spoken(alert.minutes) })
-      case 'knock':
-        return t('say_knock', { name: alert.name })
+        return t('say_stuck', { name, game })
+      case 'crash':
+        return alert.code ? t('say_crash', { name, code: stopName(alert.code) }) : t('say_power_loss', { name })
       default:
-        return t(`say_${kind}` as Key, { seat })
+        return t(`say_${kind}`, { name })
     }
   }
 
@@ -108,32 +110,39 @@ class Desk {
     this.sound = !this.sound
     localStorage.setItem('sound', this.sound ? 'on' : 'off')
     if (this.sound) chime()
-    else speechSynthesis?.cancel()
+    else window.speechSynthesis?.cancel()
   }
 
-  show(text: string) {
+  tell(text: string) {
     this.toast = text
     clearTimeout(this.#toastTimer)
-    this.#toastTimer = setTimeout(() => (this.toast = ''), 5000)
+    this.#toastTimer = setTimeout(() => (this.toast = ''), 6000)
   }
 
-  /** Runs an action and shows any refusal. Resolves to the answer, or undefined if it was refused. */
+  /** Runs an action and shows any refusal. Resolves to the answer, or to undefined if it was refused. */
   async act(path: string, body?: unknown): Promise<any> {
     try {
-      return await post(`counter/${path}`, body)
+      return await post(path, body)
     } catch (error) {
-      this.show(explain(error))
-      if (error instanceof Problem && error.code === 'staff_only') this.line.open()
+      this.tell(explain(error))
+      if (error instanceof Problem && error.code === 'sign_in_first') this.line.open()
     }
   }
 
-  ask(text: string, yes: string, no = t('back')): Promise<boolean> {
+  async print(label: Label) {
+    this.label = label
+    await lettering
+    await tick()
+    print()
+  }
+
+  /** For what cannot be undone. */
+  ask(text: string, yes: string): Promise<boolean> {
     this.question?.answer(false)
     return new Promise((resolve) => {
       this.question = {
         text,
         yes,
-        no,
         answer: (answer) => {
           this.question = undefined
           resolve(answer)
@@ -142,25 +151,12 @@ class Desk {
     })
   }
 
-  /** Clicking a seat selects it, or finishes a move. */
-  async pick(seat: FloorSeat) {
-    const from = this.moving
-    if (from === undefined) {
-      this.selected = seat.id
-      this.replying = false
-      return
-    }
-    if (seat.session || seat.for_show) return
-    this.moving = undefined
-    if (await this.act(`seats/${from}/move`, { to: seat.id })) this.selected = seat.id
-  }
-
-  zone(seat: number) {
-    return this.venue?.zones.find((z) => z.seats.includes(seat))
-  }
-
-  unpaidFood(seat: number): Order[] {
-    return this.floor?.orders.filter((o) => o.seat === seat && o.kind === 'food' && !o.paid) ?? []
+  /** Somebody else may sign in here next. */
+  leave() {
+    this.me = this.house = this.open = undefined
+    this.pcs = {}
+    this.tab = 'today'
+    this.line.open()
   }
 }
 

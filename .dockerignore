@@ -1,0 +1,5 @@
+*
+!server/pyproject.toml
+!server/uv.lock
+!server/pcbang
+**/__pycache__

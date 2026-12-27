@@ -1,0 +1,18 @@
+# For the button in README.md, which sets all of this up at Render: the smallest machine that can have a disk.
+services:
+  - type: web
+    name: pcbang
+    runtime: docker
+    plan: 0.5c-512mb
+    # region: ohio, virginia, frankfurt or singapore. It is oregon without this line, and cannot be changed later
+    healthCheckPath: /api/ping
+    autoDeployTrigger: "off"
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: PORT
+        value: "8787"
+      - key: PCBANG_SETUP_CODE # the first page asks for it
+        generateValue: true

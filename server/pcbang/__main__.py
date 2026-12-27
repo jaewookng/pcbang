@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
-import secrets
+import os
 import socket
 import sys
 from contextlib import suppress
@@ -14,100 +14,84 @@ from pathlib import Path
 import uvicorn
 
 from . import db, demo
-from .club import Club
-from .venue import VenueError, load
-from .web import counter_pin, create_app, set_staff_password, staff_password_is_set
+from .auth import hash_password, letters
+from .house import House
+from .web import LONGEST, create_app
+
+PORT = 8787
 
 
 def main() -> int:
     args = _arguments()
-    # An old Windows console cannot print every name, and a redirected one would hold the password back.
+    # An old Windows console cannot print every name, and a redirected one would hold the setup code back.
     sys.stdout.reconfigure(errors="replace", line_buffering=True)
-    try:
-        venue = load(args.venue)
-    except VenueError as e:
-        print(e, file=sys.stderr)
-        return 2
-    if args.seat is not None and args.seat not in venue.seats:
-        print(f"There is no seat {args.seat} on the floor plan.", file=sys.stderr)
-        return 2
-    club = Club(venue, db.connect(":memory:" if args.demo else str(args.data)), host=args.seat)
-
+    house = House(db.connect(":memory:" if args.demo else str(args.data)))
     if args.command == "password":
-        password = getpass.getpass("New counter password: ") if sys.stdin.isatty() else sys.stdin.buffer.readline().decode().rstrip("\r\n")
-        if len(password) < 4:
-            print("Use at least 4 characters.", file=sys.stderr)
-            return 2
-        set_staff_password(club, password)
-        print("Saved. The counter has to sign in again.")
-        return 0
+        return _new_password(house, args.name)
 
-    port = args.port or venue.port
-    host = args.host or ("127.0.0.1" if args.demo else "0.0.0.0")
-    lan = [f"{address}:{port}" for address in _lan_addresses()]
+    if args.setup:
+        code = args.setup.read_text("utf-8").strip()
+    else:
+        code = os.environ.get("PCBANG_SETUP_CODE") or house.setting("setup_code", lambda: letters(8))
+    addresses = [f"http://{a}:{args.port}" for a in ([args.host] if args.host else _lan_addresses())]
     if args.demo:
-        demo.fill(club)
-        set_staff_password(club, "demo")
-        here = lan[0] if host == "0.0.0.0" else f"localhost:{port}"
-        print(f"\nDemo: made-up customers, nothing is saved.\n  Counter   http://{here}/counter   password: demo")
-        print(f"  A seat    http://{here}/seat?as=12   member: demo / {demo.PASSWORD}\n")
-    else:
-        if args.seat is not None:
-            print(f"\nThe PIN for the counter is  {counter_pin(club)}")
-        elif not staff_password_is_set(club):
-            letters = "abcdefghjkmnpqrstuvwxyz23456789"
-            password = "-".join("".join(secrets.choice(letters) for _ in range(4)) for _ in range(3))
-            set_staff_password(club, password)
-            print(f"\nFirst start. The counter password is  {password}\nWrite it down: it is not shown again. Change it with: python -m pcbang password")
-        print(f"\n{venue.name['en']} is open.")
-        print(f"  Counter   {'  or  '.join(f'http://{a}' for a in lan)}   in the browser of an iPad or a PC")
-        if args.seat is None:
-            print(f"  Seats     {'  or  '.join(lan)}   in their browsers. On this PC: localhost:{port}\n")
-        else:
-            print(f"  Seat {args.seat:<4} http://127.0.0.1:{port}/seat   on this PC. The others are only for show until another PC joins\n")
-    if args.seat is None:
-        _stay_awake()
-        app = create_app(club, demo=args.demo)
-    else:
-        app = create_app(club, address=lambda: _counter_address(port), stay_awake=_stay_awake)
-    # Short pings, so the counter sees within seconds that a seat PC has dropped out.
-    uvicorn.run(app, host=host, port=port, log_level="warning", ws_ping_interval=5, ws_ping_timeout=10, timeout_graceful_shutdown=3)
+        demo.fill(house)
+        print(f"\nDemo: a made-up family, and nothing is saved.\n  http://localhost:{args.port}   name: demo   password: {demo.PASSWORD}\n")
+    elif not args.home:
+        print("\nPC Bang's counter is open." + ("" if args.proxy else f"\n  {'  or  '.join(addresses)}"))
+        if not house.claimed:
+            print(f"Nobody has set it up yet. The page asks for this code: {code}\n")
+    app = create_app(house, code, home=args.home, addresses=_counter_addresses(args.port) if args.home else None, demo=demo if args.demo else None)
+    uvicorn.run(
+        app, host=args.host or ("127.0.0.1" if args.demo else "0.0.0.0"), port=args.port, log_level="warning", server_header=False,
+        # A proxy says who is asking and whether that was encrypted. With --proxy nobody else can get here. Without it,
+        # only one on this computer is believed, such as Tailscale's.
+        proxy_headers=True, forwarded_allow_ips="*" if args.proxy else "127.0.0.1",
+        # Compression would take more memory for each PC than all the rest.
+        ws_per_message_deflate=False, ws_max_size=2 * LONGEST, ws_ping_interval=20, ws_ping_timeout=20, timeout_graceful_shutdown=3,
+    )
     return 0
 
 
 def _arguments() -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="pcbang", description="PC bang server")
-    p.add_argument("command", nargs="?", choices=["serve", "password"], default="serve", help="password: change the counter password")
-    p.add_argument("--venue", type=Path, default=Path("venue.toml"), help="floor, prices, menu and games (default: venue.toml)")
-    p.add_argument("--data", type=Path, default=Path("pcbang.db"), help="where sales and members are kept (default: pcbang.db)")
+    p = argparse.ArgumentParser(prog="pcbang", description="The counter of PC Bang: families, their PCs and the time to play")
+    p.add_argument("command", nargs="?", choices=["serve", "password"], default="serve", help="password: give an adult a new password")
+    p.add_argument("name", nargs="?", help="whose password")
+    p.add_argument("--data", type=Path, default=Path("pcbang.db"), help="the file that everything is kept in (default: pcbang.db)")
     p.add_argument("--host", help="address to listen on (default: every network card, or only this PC with --demo)")
-    p.add_argument("--port", type=int)
+    p.add_argument("--port", type=int, default=int(os.environ.get("PORT", PORT)))
+    p.add_argument("--proxy", action="store_true", help="it is only reachable through a proxy that takes care of the encryption")
+    p.add_argument("--setup", type=Path, metavar="FILE", help="has the code that the first adult needs")
     kind = p.add_mutually_exclusive_group()
-    kind.add_argument("--demo", action="store_true", help="try it out with made-up customers")
-    kind.add_argument("--seat", type=int, metavar="N", help="this PC is seat N. The others are only for show until other PCs with the app join")
+    kind.add_argument("--demo", action="store_true", help="try it out with a made-up family")
+    kind.add_argument("--home", action="store_true", help="it runs on one of the PCs, for one family")
     return p.parse_args()
 
 
-def _stay_awake(on: bool = True) -> None:
-    """A PC falls asleep even while others play through it. This ends with the program."""
-    if sys.platform == "win32":
-        import ctypes
+def _new_password(house: House, name: str | None) -> int:
+    adult, _ = house.secret_of(name or "")
+    if not adult:
+        print("Whose? Give the name that they sign in with: python -m pcbang password NAME", file=sys.stderr)
+        return 2
+    password = getpass.getpass("New password: ") if sys.stdin.isatty() else sys.stdin.buffer.readline().decode().rstrip("\r\n")
+    if len(password) < 8:
+        print("Use at least 8 characters.", file=sys.stderr)
+        return 2
+    house.set_password(adult.id, hash_password(password))
+    print("Saved. They have to sign in again everywhere.")
+    return 0
 
-        continuous, system_required = 0x80000000, 0x00000001
-        ctypes.windll.kernel32.SetThreadExecutionState(continuous | (system_required if on else 0))
 
-
-def _counter_address(port: int) -> str | None:
-    """One a line."""
-    return "\n".join(f"http://{a}:{port}" for a in _lan_addresses() if a != "127.0.0.1") or None
+def _counter_addresses(port: int):
+    return lambda: [f"http://{a}:{port}" for a in _lan_addresses() if a != "127.0.0.1"]
 
 
 def _lan_addresses() -> list[str]:
-    """Where other devices can reach this PC, the likeliest first. There are several with several
-    network cards, some of them virtual."""
+    """Where other devices can reach this PC, the likeliest first. There are several with several network cards, some
+    of them virtual."""
     found = []
-    # 192.0.2.1 stands for anywhere on the internet. The card that leads there comes first. The last one
-    # is Tailscale itself, if this PC has it.
+    # 192.0.2.1 stands for anywhere on the internet. The card that leads there comes first. The last one is Tailscale
+    # itself, if this PC has it.
     for network in ("192.0.2.1", "192.168.255.255", "10.255.255.255", "172.31.255.255", "100.100.100.100"):
         with suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect((network, 1))  # sends nothing, only picks the network card
@@ -118,8 +102,8 @@ def _lan_addresses() -> list[str]:
 
 
 def pick_lan(addresses: list[str]) -> list[str]:
-    """The first one always counts. The rest only counts if it looks like a home network or like
-    Tailscale, which joins devices on different networks with addresses that begin with 100."""
+    """The first one always counts. The rest only counts if it looks like a home network or like Tailscale, which joins
+    devices on different networks with addresses that begin with 100."""
     networks = [ip_network(n) for n in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "100.64.0.0/10")]
     usable = [a for a in dict.fromkeys(addresses) if not ip_address(a).is_loopback and not ip_address(a).is_link_local]
     lan = [a for a in usable if any(ip_address(a) in n for n in networks)]

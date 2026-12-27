@@ -1,13 +1,13 @@
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { defineConfig } from 'vite'
 
-// Two builds from one source: the screens, which the Python server hands out, and the small page
-// that ships inside the Windows app for as long as the server is not up yet.
+// Two builds from one source: the counter's page, which the Python server hands out, and the window on a PC, which is
+// part of the Windows app.
 export default defineConfig(({ mode }) => ({
   plugins: [svelte({ configFile: false })],
   build:
-    mode === 'shell'
-      ? { outDir: 'src-tauri/local', emptyOutDir: true, rollupOptions: { input: 'starting.html' } }
+    mode === 'pc'
+      ? { outDir: 'src-tauri/local', emptyOutDir: true, rollupOptions: { input: 'pc.html' } }
       : { outDir: 'server/pcbang/web', emptyOutDir: true },
   server: {
     proxy: {

@@ -1,9 +1,9 @@
 [project]
 name = "pcbang"
-version = "0.4.2"
-description = "PC bang server: seats, time, orders and sales"
+version = "0.5.0"
+description = "The counter of PC Bang: families, their PCs and the time to play"
 requires-python = ">=3.11"
-dependencies = ["fastapi>=0.115", "uvicorn>=0.30", "websockets>=13"]
+dependencies = ["fastapi>=0.115", "uvicorn>=0.30", "websockets>=13", "tzdata"]
 
 [project.scripts]
 pcbang = "pcbang.__main__:main"

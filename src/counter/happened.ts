@@ -1,70 +1,71 @@
-// The day at a seat, in sentences.
-import { Ban, BellRing, Gamepad2, LogIn, LogOut, Moon, OctagonAlert, Power, Square, Timer, TriangleAlert, Utensils, Waves, Wifi, WifiOff } from '@lucide/svelte'
-import { duration } from '../lib/format'
-import { pick, t } from '../lib/i18n.svelte'
-import { gameName } from '../lib/names'
+// A day at a seat, in sentences.
+import { Ban, Check, ClockPlus, Gamepad2, Hand, KeyRound, Link, OctagonAlert, Phone, Play, Power, ShieldOff, Square, Ticket, TriangleAlert, Unlink, Utensils, X } from '@lucide/svelte'
+import { duration, items, minutesOf } from '../lib/format'
+import { t } from '../lib/i18n.svelte'
+import { gameName } from '../lib/signs'
 import { stopName } from '../lib/stopcodes'
-import type { Happening, Story, Venue } from '../lib/types'
+import type { Happening, Story } from '../lib/types'
 
 export type Entry = {
   at: number
-  seat: number
   icon: typeof Ban
   text: string
   /** It interrupted something, so it gets a mark of its own on the timeline. The higher, the more it matters. */
   mark: number
   bad?: true
 }
-type Told = Omit<Entry, 'at' | 'seat'>
 
-const minutes = (from: number, to: number) => duration(Math.max(1, Math.round((to - from) / 60)))
-
-export function entriesOf({ seat, spans, events }: Story['seats'][number], venue: Venue): Entry[] {
+export function entriesOf(story: Story, name: string): Entry[] {
   const out: Entry[] = []
-  for (const { kind, game, name, from, to } of spans) {
-    const time = to === null ? '' : minutes(from, to)
-    if (kind === 'game') {
-      const words = { game: gameName({ id: game, name }, venue), time }
-      out.push({ at: from, seat, icon: Gamepad2, text: t(time ? 'log_game' : 'log_game_now', words), mark: 0 })
-    } else if (kind === 'still') {
-      out.push({ at: from, seat, icon: Waves, text: t(time ? 'log_still' : 'log_still_now', { time }), mark: 0 })
-    } else if (kind === 'on' && !events.some((e) => e.kind === 'back' && Math.abs(e.at - from) < 10)) {
-      out.push({ at: from, seat, icon: Power, text: t('log_on'), mark: 0 })
-    }
+  for (const span of story.spans) {
+    const time = duration(minutesOf(span.to - span.from))
+    if (span.kind === 'game') out.push({ at: span.from, icon: Gamepad2, text: t('log_game', { game: gameName(span), time }), mark: 0 })
+    else out.push({ at: span.from, icon: Power, text: t('log_on', { time }), mark: 0 })
   }
-  for (const event of events) {
-    const told = tell(event, venue)
-    if (told) out.push({ at: event.at, seat, ...told })
+  for (const event of story.events) {
+    const told = tell(event, name)
+    if (told) out.push({ at: event.at, ...told })
+  }
+  for (const { at, code } of story.crashes) {
+    if (at >= story.start && at < story.end) out.push({ at, icon: OctagonAlert, text: code ? `${t('blue_screen')}: ${stopName(code)}` : t('power_loss'), mark: 7, bad: true })
   }
   return out.sort((a, b) => a.at - b.at)
 }
 
-function tell(event: Happening, venue: Venue): Told | undefined {
+function tell(event: Happening, name: string): Omit<Entry, 'at'> | undefined {
   switch (event.kind) {
-    case 'sat':
-      return { icon: LogIn, text: t('log_sat'), mark: 0 }
-    case 'left':
-      return { icon: LogOut, text: t('log_left'), mark: 0 }
-    case 'order':
-      return { icon: Utensils, text: t('log_order', { items: event.items.map((i) => pick(i.name) + (i.qty > 1 ? ` × ${i.qty}` : '')).join(', ') }), mark: 2 }
-    case 'call':
-      return { icon: BellRing, text: t('staff_called'), mark: 3 }
+    case 'joined':
+      return { icon: Link, text: t('log_joined'), mark: 0 }
+    case 'released':
+      return { icon: Unlink, text: t('log_released'), mark: 6, bad: true }
+    case 'given': {
+      const time = duration(Math.abs(event.minutes))
+      return { icon: ClockPlus, text: t(event.minutes > 0 ? 'log_given' : 'log_taken', { by: event.by, time }), mark: 0 }
+    }
     case 'stopped':
-      return { icon: Ban, text: t(event.why === 'no_code' ? 'log_stopped_no_code' : 'log_stopped_elsewhere', { game: gameName(event.game, venue) }), mark: 4 }
-    case 'stuck':
-      return { icon: TriangleAlert, text: t('log_stuck', { game: gameName(event.game, venue) }), mark: 5 }
+    case 'resumed':
+      return { icon: event.kind === 'stopped' ? Hand : Play, text: t(`log_${event.kind}`, { by: event.by }), mark: 1 }
+    case 'limits':
+      return { icon: event.on ? Check : ShieldOff, text: t(event.on ? 'log_limits_on' : 'log_limits_off', { by: event.by }), mark: 0 }
+    case 'code':
+      return { icon: Ticket, text: t('log_code', { time: duration(event.minutes) }), mark: 0 }
+    case 'guessing':
+      return { icon: KeyRound, text: t('log_guessing'), mark: 5, bad: true }
+    case 'ask':
+      return { icon: Hand, text: t('log_ask', { name }), mark: 0 }
+    case 'declined':
+      return { icon: X, text: t('log_declined', { by: event.by }), mark: 0 }
+    case 'order':
+      return { icon: Utensils, text: t('log_order', { items: items(event.items) }), mark: 2 }
+    case 'call':
+      return { icon: Phone, text: t('log_call', { name }), mark: 0 }
+    case 'gap':
+      return { icon: ShieldOff, text: t('log_gap', { time: duration(minutesOf(event.at - event.since)) }), mark: 6, bad: true }
+    case 'blocked':
+      return { icon: Ban, text: t(event.why === 'elsewhere' ? 'log_blocked_elsewhere' : 'log_blocked', { game: gameName(event.game) }), mark: 4 }
     case 'closed':
-      return { icon: Square, text: t('log_closed', { game: gameName(event.game, venue) }), mark: 1 }
-    case 'gone':
-      return { icon: WifiOff, text: t('log_gone'), mark: 6, bad: true }
-    case 'back':
-      return { icon: Wifi, text: t('log_back', { time: minutes(event.since, event.at) }), mark: 0 }
-    case 'bye':
-      return { icon: event.why === 'asleep' ? Moon : Power, text: t(`log_bye_${event.why}`), mark: 0 }
-    case 'crash':
-      return { icon: OctagonAlert, text: event.code ? `${t('blue_screen')}: ${stopName(event.code)}` : t('power_loss'), mark: 7, bad: true }
-    case 'long':
-    case 'food':
-      return { icon: Timer, text: t(`log_reminder_${event.kind}`, { time: duration(event.minutes) }), mark: 1 }
+      return { icon: Square, text: t('log_closed', { game: gameName(event.game) }), mark: 1 }
+    case 'stuck':
+      return { icon: TriangleAlert, text: t('log_stuck', { game: gameName(event.game) }), mark: 5, bad: true }
   }
 }

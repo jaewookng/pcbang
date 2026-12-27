@@ -1,283 +1,208 @@
-// The app from day to day: install it, open the counter on an iPad with the PIN, sell a code and type it in, order
-// snacks, find and start games, use other windows meanwhile, close the window, exit, update and remove.
+// The rules on a real Windows PC, and whether anybody gets around them: games opened elsewhere, the window ended, no
+// counter, an account without rights that tries to stop the service, and the service itself ended by force. Then an
+// adult's day with it, an update, and the way to get rid of it. With the installer of an older version as a second
+// argument, that one is there first.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { createServer } from 'node:http'
 import { join } from 'node:path'
-import * as pc from './pc.mjs'
-import { app, board, button, check, click, page, step, until } from './pc.mjs'
+import * as pc from './on-windows.mjs'
+import { app, board, button, check, click, COUNTER, data, ends, FILES, folder, GUARD, page, play, step, until } from './on-windows.mjs'
 
-const charmap = join(process.env.SystemRoot, 'System32', 'charmap.exe')
-
-/** Waits until the app is in front, and its window where it was and as large. */
-const asBefore = (window) =>
-  until('the window is as it was', async () => {
-    const { front } = pc.look()
-    assert.deepEqual([front.kind, front.at, front.maximized, front.on_top], ['Tauri Window', window.at, window.maximized, false])
-    await pc.fills(window)
-    return true
-  }, 5)
-
-/** From the strip back to the window. */
-async function home(window) {
-  await click(button('Open the home screen'))
-  await page.locator('.dock').waitFor({ state: 'detached' })
-  await asBefore(window)
-}
-
-/** The right button on the icon next to the clock, and then the last line of the menu that comes up. */
-function exitFromMenu() {
-  const { windows } = pc.helper('icon', 'right')
-  const [x, y, width, height] = windows.find((w) => w.kind === '#32768').at
-  pc.helper('click', Math.round(x + width / 2), Math.round(y + (height * 5) / 6))
-}
+const older = process.argv[3]
+const hades = FILES['Hades II']
+const other = FILES['Counter-Strike 2']
+const heading = (name) => page.getByRole('heading', { name })
+const firewall = () => spawnSync('netsh', ['advfirewall', 'firewall', 'show', 'rule', 'name=PC Bang', 'verbose'], { encoding: 'utf8' }).stdout
 
 await pc.perform(async () => {
-  const before = pc.press('win+r')
-  pc.press('esc')
-  step(`without the app, Win+R brings up: ${pc.describe(before)}. The stand-in for games takes ${await pc.buildStandIn()} s the first time`)
+  step(`the stand-in for games takes ${await pc.buildStandIn()} s the first time`)
+  pc.installGames()
+  pc.lookInside()
+  if (older) {
+    pc.install(older)
+    pc.open()
+    await until('the older version runs with its server', () => pc.ours('python.exe').length, 90)
+    await until('it starts with Windows', pc.autostart)
+  }
 
   pc.install()
-  assert.ok(existsSync(app), 'installed')
-  const rule = () => spawnSync('netsh', ['advfirewall', 'firewall', 'show', 'rule', 'name=PC Bang', 'verbose'], { encoding: 'utf8' }).stdout
+  await pc.running(GUARD)
+  await check('what is left of the older version', () => {
+    assert.deepEqual(pc.ours('python.exe'), [], 'its server')
+    assert.ok(!existsSync(join(folder, 'server', 'venue.toml')), 'its files')
+  })
   await check('the firewall', () => {
-    const text = rule()
+    const text = firewall()
     for (const part of ['LocalSubnet', '100.64.0.0/10', '8787', 'PC Bang\\server\\python.exe', 'Allow']) assert.ok(text.includes(part), `no ${part} in ${text}`)
   })
-  pc.lookInside()
-  const started = pc.stopwatch()
+  await check('the services', () => {
+    const config = (name) => spawnSync('sc.exe', ['qc', name], { encoding: 'utf8' }).stdout
+    assert.match(config(GUARD), /AUTO_START[^]*LocalSystem/)
+    assert.match(config(COUNTER), /DEMAND_START[^]*LocalService/)
+    assert.equal(pc.service(COUNTER).state, 'STOPPED')
+  })
   await pc.start()
-  await page.getByText('This seat is free').waitFor({ timeout: 90_000 })
-  const took = started()
-  const [pin, address, ...others] = await pc.counterAt() // this machine may have a virtual network card, too
-  for (const one of [address, ...others]) assert.match(one, /^http:\/\/(?!127\.)[\d.]+:8787$/)
-  assert.match(pin, /^\d{6}$/)
-  await check('the seat', async () => assert.equal(await page.locator('.plate').getAttribute('aria-label'), 'Seat 7'))
-  const first = pc.look()
-  await check('the window', pc.whole)
-  await check('starting with Windows', () => assert.equal(pc.autostart(), `"${app}" --hidden`))
-  step(`installed, and seat 7 was there after ${took} s: ${pc.describe(first)}. The server is ${pc.server().path}`)
+  await heading('Which counter does this PC belong to?').waitFor({ timeout: 60_000 })
+  await check('the first window', pc.whole)
+  await check('starting with Windows the old way', () => until('the entry is gone', () => !pc.autostart()))
+  const before = play(hades)
+  await pc.pause(4000)
+  await check('a game before the PC belongs to anybody', () => assert.ok(before.runs()))
+  pc.endAll('Hades2.exe')
+  step(`installed${older ? ' over the older version, which was running' : ''}: ${pc.describe(pc.look())}. No rules yet`)
 
-  const { counter, slip, rail, tab, watch, history, enter, sell, endSession } = await pc.openCounter(address)
-  await enter(pin === '123456' ? '654321' : '123456')
-  await counter.getByText('The PIN is wrong').waitFor()
-  await enter(pin)
-  await watch(7).getByText(process.env.COMPUTERNAME).waitFor()
-  await tab('Floor')
-  await slip.getByText('Ready').waitFor() // the seat of the app is picked already
-  assert.equal(await slip.locator('h2').textContent(), '7')
-  const crowd = await counter.locator('.tile.on').count()
-  await check('the other seats', () => assert.ok(crowd > 8 && crowd < 35, `${crowd} in use`))
-  await check('the PIN once the iPad is there', () => page.locator('dl.counter').waitFor({ state: 'detached' }))
-  step(`the iPad opened the counter with the PIN, which then left the screen of the PC. ${crowd} made-up customers`)
+  const { addresses, seconds } = await pc.setUp()
+  const address = addresses[0]
+  for (const one of addresses) assert.match(one, /^http:\/\/(?!127\.)[\d.]+:8787$/)
+  const adult = await pc.phone(address)
+  await adult.allow(60)
+  await page.getByText('of 1 h').waitFor()
+  await check('the wall', () => until('the games are there', async () => assert.ok((await pc.boards()).includes('Hades II')) ?? true))
+  step(`this PC is a counter and seat 7 after ${seconds} s, and an adult has signed in on a phone. An hour a day`)
 
-  // Nobody has signed in yet, and still every way out of the window works.
-  await check('Win+R', () => assert.notEqual(pc.press('win+r').front.program, 'pcbang.exe'))
-  pc.press('esc')
-  spawn(charmap)
-  await until('Character Map runs', () => pc.shows(/Character Map/))
-  pc.helper('front', 'Character Map')
-  await pc.inFront(/Character Map/)
-  await pc.pause(3000)
-  await check('another program', () => assert.match(pc.look().front.title, /Character Map/))
-  await check('Alt+Tab', async () => {
-    pc.press('alt+tab')
-    await pc.appInFront()
-    pc.press('alt+tab')
-    await pc.inFront(/Character Map/)
-  })
-  await check('minimizing', () => assert.ok(pc.appWindow(pc.helper('tell', 'minimize')).minimized))
-  await pc.again()
-  await check('starting it a second time', pc.whole)
-  pc.endAll('charmap.exe')
-  step(`switched to another program and back, minimized it and opened it again: ${pc.describe(pc.look())}`)
+  // ---- around the rules ------------------------------------------------------------------------
 
-  const opened = await sell(7)
-  await pc.typeCode(opened === '0000' ? '1111' : '0000')
-  await page.getByText('This code does not work').waitFor()
-  await pc.typeCode(opened)
-  await board('Web browser').waitFor()
-  await check('a PC without games', async () => assert.deepEqual(await pc.boards(), ['Web browser']))
-  pc.installGames()
-  await button('Order food').click()
-  await check('the menu', async () => {
-    const edge = (await page.locator('.side').boundingBox()).x
-    for (const kind of await page.locator('.board section').all()) {
-      const { x, width } = await kind.boundingBox()
-      assert.ok(x + width <= edge, `${await kind.locator('h2').textContent()} is out of sight`)
-    }
-  })
-  await click(page.locator('.dish', { hasText: 'Fries' }))
-  await click(page.locator('.dish', { hasText: 'Cola' }))
-  await click(button('Send order'))
-  await counter.locator('.back').tap() // to the list, which is behind the slip of the seat
-  await rail.getByText('Fries').waitFor()
-  await rail.getByRole('button', { name: 'Start making' }).tap()
-  await page.getByText('Being made').first().waitFor()
-  await rail.getByRole('button', { name: 'Served' }).tap()
-  await page.getByText('Served').waitFor()
-  await rail.getByRole('button', { name: 'Card' }).tap()
-  await rail.getByText('Orders, calls and messages').waitFor()
-  step(`an hour sold on the iPad and started at the seat with the code ${opened}. Fries and cola ordered, made, served and paid`)
+  /** Opens a game that may not be open like this, and returns the seconds until it is gone. */
+  const ended = async (path = hades) => ends(play(path), 6)
+  const first = await ended()
+  await heading('Open Hades II here').waitFor()
+  await check('the window after that', () => pc.appInFront(5))
+  const all = []
+  for (let i = 0; i < 6; i++) all.push(await ended())
+  await check('trying again and again', () => assert.ok(Math.max(...all) < 3, `${all}`))
+  step(`Hades II opened without PC Bang: gone after ${first} s, and after ${all} s when it was opened again and again`)
 
-  await button('Games').click()
-  await board('Overwatch').waitFor()
-  await check('the wall', async () => assert.deepEqual(await pc.boards(), [...pc.GAMES, ...pc.PROGRAMS].map(([name]) => name)))
-  await tab('Monitor')
-  const full = pc.appWindow()
-  for (const [name, title] of [...pc.GAMES, ...pc.PROGRAMS]) {
-    const took = pc.stopwatch()
-    await click(board(name))
-    if (name === 'Fortnite') {
-      await pc.inFront(/^FortniteLauncher\.exe$/, 40)
-      await pc.pause(2000) // until the app has seen that this one has the keyboard
-      const { front } = await click(page.locator('.dock .time')) // after that, Windows does not give it to the game
-      await check('the strip while a game is loading', () => assert.equal(front.kind, 'Tauri Window', pc.named(front)))
-    }
-    await pc.inFront(title, 40)
-    const playing = pc.look()
-    const seconds = took()
-    await pc.pause(1000)
-    await check(`the keyboard in ${name}`, () => assert.match(pc.named(pc.look().front), title))
-    const small = await pc.strip()
-    step(`${name} after ${seconds} s: ${pc.describe(playing)}. The strip is at ${small.inside}`)
-    if (name === 'VALORANT') {
-      const drag = (by, to) => {
-        const [x, y, width, height] = pc.appWindow().inside
-        const [fromX, fromY] = [x + Math.round(width * 0.45), y + Math.round(height / 2)]
-        return pc.appWindow(pc.helper('drag', fromX, fromY, fromX + by, to ?? fromY + 200)).inside
-      }
-      await check('where the strip is', () => assert.ok(playing.screen[0] - small.inside[0] - 296 < 30 && Math.abs(small.inside[1] - 96) < 12, `${small.inside}`))
-      const moved = drag(-300)
-      await check('moving the strip', () => assert.ok(Math.abs(moved[0] - small.inside[0] + 300) < 12 && Math.abs(moved[1] - small.inside[1] - 200) < 12, `${small.inside} to ${moved}`))
-      drag(0, 0)
-      await check('the strip at the top of the screen', pc.strip)
-      await check('the game on the iPad', () => watch(7).getByRole('heading', { name: 'Playing VALORANT' }).waitFor())
-    }
-    await check(`going back from ${name}`, () => home(full))
-  }
-  await check('what the iPad knows', async () => {
-    for (const [name] of pc.GAMES) await history.getByText(`${name}, still open`).waitFor()
-    for (const [name] of pc.PROGRAMS) assert.equal(await history.getByText(name).count(), 0, name)
-  })
-  pc.endAll('Overwatch.exe')
-  await until('Overwatch is closed', () => !pc.runs('Overwatch.exe'))
-  pc.installOverwatchOnSteam()
-  await click(board('Overwatch'))
-  await pc.inFront(/^Overwatch\.exe$/, 40)
-  await check('where Overwatch comes from', () => {
-    const { stdout } = spawnSync('powershell', ['-Command', '(Get-Process Overwatch).Path'], { encoding: 'utf8' })
-    assert.match(stdout, /steamapps\\common\\Overwatch/)
-  })
-  await pc.strip()
-  await pc.again()
-  await check('starting it a second time while it is the strip', pc.whole)
-  step('Overwatch comes from Steam if it is there. Starting the app again brings the window back')
-
-  const placed = pc.appWindow(pc.helper('place', 60, 30, 900, 620))
-  pc.ordinary(placed, first.free)
-  await until('the page follows', () => pc.fills(placed).then(() => true), 5)
-  await click(button('Back to game'))
-  await pc.strip()
-  await check('the way back to a game that fills the screen', () => pc.inFront(/^Overwatch\.exe$/, 5))
-  await click(button('Call staff'))
-  await check('the game after a click on the strip', () => pc.inFront(/^Overwatch\.exe$/, 5))
-  await counter.locator('.tasks').getByText('Staff called').waitFor()
-  await check('a smaller window', () => home(placed))
-  await button('Back to game').click()
-  await endSession(7)
-  const over = pc.stopwatch()
-  await page.locator('.dock').getByText(/^Until .* closes$/).waitFor()
-  await check('the strip after the session', pc.strip)
-  await check('going back after the session', () => home(placed))
-  await page.getByRole('heading', { name: 'This seat is free' }).waitFor()
-  await check('the label after the session', () => slip.getByRole('img', { name: new RegExp(`^Seat 7, Code ${opened}, 5\\d min$`) }).waitFor())
-  const open = (programs) => {
-    const { windows } = pc.look()
-    return programs.filter(([, title]) => windows.some((w) => title.test(pc.named(w)))).map(([name]) => name)
-  }
-  await check('games right after the session', () => assert.equal(open(pc.GAMES).length, pc.GAMES.length, `${open(pc.GAMES)}`))
-  await until('the games close', () => !open(pc.GAMES).length, 90)
-  const closed = over()
-  await check('the minute before that', () => assert.ok(closed > 55 && closed < 80, `${closed} s`))
-  await check('other programs after the session', () => assert.equal(open(pc.PROGRAMS).length, pc.PROGRAMS.length, `${open(pc.PROGRAMS)}`))
-  step(`the session ended on the iPad. The games closed ${closed} s later and nothing else did. The rest of the hour is on the label`)
-
-  pc.end(pc.server().id)
-  await page.getByText('No connection to the counter').waitFor()
-  await page.getByText('No connection to the counter').waitFor({ state: 'detached', timeout: 40_000 })
-  await slip.getByText('Ready').waitFor()
-  step('the server crashed and came back, and so did the seat and the iPad')
-
-  const code = await sell(7, 'Cash')
-  await slip.getByRole('button', { name: 'Start now' }).tap()
-  await board('Overwatch').waitFor()
-  await tab('Monitor')
   pc.helper('tell', 'close')
-  await page.getByRole('heading', { name: 'PC Bang stays on' }).waitFor()
+  await heading('PC Bang stays next to the clock').waitFor()
   await click(button('Got it'))
   await pc.hidden(5)
-  await pc.pause(12_000) // after ten seconds without a word, the iPad would say so
-  await check('the monitor while the window is closed', async () => assert.ok(await watch(7).getByRole('heading', { name: 'At the PC' }).isVisible(), await watch(7).innerText()))
-  await pc.again()
-  await check('opening it again', () => asBefore(placed))
-  pc.helper('tell', 'close')
-  await check('closing it a second time', () => pc.hidden(5))
-  pc.helper('icon', 'left')
-  await check('the icon next to the clock', () => asBefore(placed))
-  pc.press('alt+f4')
-  await check('Alt+F4', () => pc.hidden(5))
-  step('closing the window: explained once, then it is just hidden. The iPad keeps watching, and the icon next to the clock brings it back')
+  const closed = await ended(other)
+  await check('the window comes up for that', () => pc.appInFront(8))
+  await heading('Open Counter-Strike 2 here').waitFor()
+  spawnSync('taskkill', ['/f', '/im', 'pcbang.exe'])
+  await until('the window is gone', () => !pc.ours('\\pcbang.exe').length)
+  const killed = await ended()
+  await pc.attach()
+  await heading('Open Hades II here').waitFor()
+  await check('the window after it was ended', () => pc.appInFront(5))
+  step(`with the window closed: gone after ${closed} s. With the app ended in the Task Manager: after ${killed} s, and the window came back to say why`)
 
-  exitFromMenu()
-  await pc.ended()
-  await counter.getByText('PC Bang was closed on the PC. This page is back as soon as it opens again').waitFor()
-  await pc.start(pc.autostart()) // as Windows does it after a restart
-  await page.getByText(`Code 7-${code}`).waitFor({ timeout: 40_000 })
-  await watch(7).getByRole('heading', { name: 'At the PC' }).waitFor()
-  await counter.locator('header dl').getByText('₩8,500').waitFor() // two hours, fries and cola
-  await check('starting without a window', () => assert.equal(pc.appWindow(), undefined))
-  await pc.again()
-  await check('its first window', pc.whole)
-  await counter.context().close()
-  await button('Step away').click()
-  await check('the address and the PIN', async () => assert.deepEqual(await pc.counterAt(), [pin, address, ...others]))
-  await pc.typeCode(code)
-  await board('Overwatch').waitFor()
-  step('exited in the middle of a session, and the iPad knew why. Started like with Windows: no window, and the time, the PIN, the iPad and the sales are all there')
+  await pc.stop(COUNTER)
+  const away = await ended()
+  await page.getByText('Counter is away').waitFor()
+  await pc.startAgain(COUNTER)
+  await page.getByText('Counter is away').waitFor({ state: 'detached', timeout: 60_000 })
+  step(`without the counter: gone after ${away} s. It reconnected by itself`)
 
-  const withWindows = () => page.getByRole('switch', { name: /^Start with Windows/ })
-  await button('This PC').click()
-  await withWindows().click()
-  await check('not starting with Windows', () => until('the entry is gone', () => !pc.autostart()))
-  await page.keyboard.press('Escape')
-  await button('Use the desktop').click()
+  const guard = pc.service(GUARD).id
+  const tries = {
+    'stop it': `sc stop ${GUARD}`,
+    'turn it off': `sc config ${GUARD} start= disabled`,
+    'remove it': `sc delete ${GUARD}`,
+    'end it': `taskkill /f /pid ${guard}`,
+    'ask it to stop': `start /wait "" "${folder}\\pcbang-guard.exe" stop`,
+    'ask it to forget': `start /wait "" "${folder}\\pcbang-guard.exe" reset`,
+    'move it away': `move /y "${folder}\\pcbang-guard.exe" C:\\Users\\Public\\guard.exe`,
+    'move its folder': `move "${data}" "${data} 2"`,
+    'read what it keeps': `dir "${data}\\guard"`,
+    'read what the counter keeps': `dir "${data}\\counter"`,
+    'make a list of games': `copy /y nul "${data}\\games.json"`,
+  }
+  const lines = Object.entries(tries).flatMap(([name, line]) => [`${line} >nul 2>&1`, `echo ${name}: %errorlevel%`])
+  await check('an account without rights', () => {
+    const uninstall = ['set __COMPAT_LAYER=RunAsInvoker', `start "" "${folder}\\uninstall.exe" /S`, 'ping -n 9 127.0.0.1 >nul'] // or else Windows asks for the password of an administrator
+    const said = pc.asKid('whoami /groups | find "S-1-5-32-544" >nul && echo this is an administrator', ...lines, ...uninstall)
+    assert.ok(!said.includes('administrator'), said)
+    for (const name of Object.keys(tries)) assert.match(said, new RegExp(`^${name}: (?!0\\b)-?\\d+`, 'm'), `${name}\n${said}`)
+    assert.deepEqual(pc.service(GUARD), { state: 'RUNNING', id: guard })
+    assert.ok(existsSync(join(folder, 'pcbang-guard.exe')) && !existsSync(join(data, 'games.json')))
+  })
+  await check('a game in another account', () => {
+    const took = pc.stopwatch()
+    const said = pc.asKid(`start /wait "" "${hades}"`, 'echo it ended with %errorlevel%')
+    assert.ok(said.trim() === 'it ended with 1' && took() < 10, `${said} after ${took()} s`)
+  })
+  step(`an account without rights cannot ${Object.keys(tries).join(', ')} or uninstall it. A game that it opens is ended too`)
+
+  spawnSync('taskkill', ['/f', '/pid', String(guard)])
+  const back = pc.stopwatch()
+  await until('the service is back', () => pc.service(GUARD).state === 'RUNNING' && pc.service(GUARD).id !== guard, 20)
+  const returned = back()
+  await pc.pause(1500) // whatever is open when it starts is taken as it is
+  const crashed = await ended(other)
+  await page.locator('.home').waitFor()
+  await page.getByText('Counter is away').waitFor({ state: 'detached', timeout: 60_000 })
+  step(`the service, ended by force as only an administrator can, was back after ${returned} s. A game was gone after ${crashed} s`)
+
+  // ---- an evening ------------------------------------------------------------------------------
+
+  if (await page.locator('dialog').count()) await page.keyboard.press('Escape')
+  const charmap = spawn(join(process.env.SystemRoot, 'System32', 'charmap.exe'))
+  await until('another program', () => pc.shows(/Character Map/))
+  await pc.again()
+  await click(board('Hades II'))
+  await pc.inFront(/^Hades2\.exe$/, 40)
   await pc.strip()
-  pc.install()
-  await check('updating', pc.ended)
-  // Or Windows 11 asks in the middle of the screen whether the network may reach this script.
-  spawnSync('netsh', ['advfirewall', 'firewall', 'add', 'rule', 'name=Older server', 'dir=in', 'action=allow', `program=${process.execPath}`])
-  const taken = createServer((_, reply) => reply.end('{"app":"pcbang","version":"0.1.0"}')).listen(8787, '0.0.0.0')
-  await pc.start()
-  await page.getByText('Something else is in the way').waitFor()
-  taken.close()
-  taken.closeAllConnections()
-  await page.getByText(`Code 7-${code}`).waitFor({ timeout: 40_000 })
-  await check('the window after an update', () => until('it is maximized', () => pc.appWindow().maximized))
-  await check('the choice about starting with Windows after an update', () => assert.equal(pc.autostart(), undefined))
-  step('installed again over the running app. Then an older server was in the way, and once it was gone the seat came up')
+  await adult.getByText(/^Hades II, /).first().waitFor()
+  await pc.pause(3000)
+  await check('a game from PC Bang', () => assert.ok(pc.runs('Hades2.exe')))
+  const second = await ended(other)
+  await check('the window while a game may be open', () => assert.match(pc.look().front.title, /^Hades2\.exe$/))
+  step(`Hades II opened in PC Bang and stayed. Counter-Strike 2, opened without it meanwhile, was gone after ${second} s and nothing came up in front of Hades II`)
 
-  await button('This PC').click()
-  await withWindows().click()
-  await check('starting with Windows again', () => until('the entry is back', pc.autostart))
-  await button('Exit PC Bang').click().catch(() => {}) // the page may be gone before it can answer
-  await check('exiting from the page', pc.ended)
-  pc.open()
-  await until('the app runs', pc.server)
-  spawnSync(join(app, '..', 'uninstall.exe'), ['/S'])
-  await check('removing', () => until('its folder is gone', () => !existsSync(join(app, '..')) && !pc.ours().length, 30))
-  await check('the firewall after removing', () => until('the rule is gone', () => !/8787/.test(rule())))
-  await check('starting with Windows after removing', () => until('the entry is gone', () => !pc.autostart()))
+  assert.equal(await adult.act('time', { minutes: -60 }), 200)
+  await page.locator('.strip').getByText('until the game closes').waitFor()
+  const over = pc.stopwatch()
+  await until('the game closes', () => !pc.runs('Hades2.exe'), 90)
+  const goodbye = over()
+  await check('the minute before that', () => assert.ok(goodbye > 50 && goodbye < 70, `${goodbye} s`))
+  await check('another program at that time', () => assert.ok(charmap.exitCode === null))
+  await pc.again()
+  await page.getByText('No games right now').waitFor()
+  await click(board('Hades II'))
+  await page.getByRole('dialog').getByRole('button', { name: 'Ask for 30 min' }).click()
+  await adult.getByText('Min asks for 30 min').waitFor()
+  await adult.getByRole('button', { name: 'Give 15 min' }).tap()
+  await heading('Hades II can open now').waitFor()
+  await click(button('Open Hades II'))
+  await pc.inFront(/^Hades2\.exe$/, 40)
+  step(`the time was up: the game had ${goodbye} s to finish, then it was closed and nothing else was. After 15 minutes more from the phone, it opened again`)
+
+  // ---- an update, and the end ------------------------------------------------------------------
+
+  const signedIn = () => adult.evaluate(async () => (await (await fetch('/api/me')).json()).login)
+  pc.install()
+  await pc.running(GUARD)
+  await pc.running(COUNTER)
+  await check('a game that may be open, after an update', () => assert.ok(pc.runs('Hades2.exe')))
+  await pc.pause(1500)
+  const updated = await ended(other)
+  await pc.attach()
+  await page.locator('.clock').waitFor()
+  await until('the phone is still signed in', async () => (await signedIn()) === 'Sejin', 60)
+  pc.endAll('Hades2.exe')
+  step(`updated while a game was open. The rules went on: a game was gone after ${updated} s. The phone is still signed in`)
+
+  const uninstall = () => spawnSync(join(folder, 'uninstall.exe'), ['/S'])
+  uninstall()
+  await pc.pause(8000)
+  await check('an uninstaller that nobody has allowed', () => {
+    assert.ok(existsSync(app) && pc.service(GUARD).state === 'RUNNING' && pc.service(COUNTER).state === 'RUNNING')
+  })
+  const still = await ended(other)
+  assert.equal(await adult.act('let-go'), 200)
+  await until('the PC belongs to nobody', () => heading('Which counter does this PC belong to?').isVisible())
+  const free = play(hades)
+  await pc.pause(4000)
+  await check('a game once the PC was let go', () => assert.ok(free.runs()))
+  step(`the uninstaller did nothing while the PC belonged to the counter, and a game was gone after ${still} s. Once the counter had let the PC go, games were free`)
+
+  uninstall()
+  await check('removing', () => until('the folder and the services are gone', () => !existsSync(folder) && pc.service(GUARD).state === 'none' && pc.service(COUNTER).state === 'none', 60))
+  await check('what is left', () => assert.ok(!existsSync(join(data, 'guard')) && existsSync(join(data, 'counter')), 'only what the counter knows'))
+  await check('the firewall after removing', () => assert.doesNotMatch(firewall(), /8787/))
+  await check('a game after removing', () => assert.ok(free.runs()))
+  charmap.kill()
   step('removed')
 })

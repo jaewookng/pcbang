@@ -1,17 +1,20 @@
+[workspace]
+members = ["guard"]
+resolver = "3"
+
 [package]
 name = "pcbang"
-version = "0.4.2"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.91"
-resolver = "3"
-description = "PC bang for the PCs at home: runs the server or joins one, shows the seat, starts games and watches over them"
+description = "PC Bang's window on a Windows PC. The guard, which keeps to the rules about games, is a program of its own"
 publish = false
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-getrandom = "0.3"
+pcbang-guard = { path = "guard" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = ["tray-icon"] }
@@ -20,18 +23,9 @@ tauri-plugin-single-instance = "2"
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
-    "Win32_Security",
     "Win32_System_Com",
-    "Win32_System_Diagnostics_ToolHelp",
-    "Win32_System_EventLog",
-    "Win32_System_JobObjects",
-    "Win32_System_LibraryLoader",
-    "Win32_System_Power",
     "Win32_System_Registry",
-    "Win32_System_SystemInformation",
-    "Win32_System_Threading",
-    "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_Input_XboxController",
+    "Win32_System_RemoteDesktop",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }

@@ -1,4 +1,4 @@
-/** A refusal from the server. `code` has a translation under the same name in i18n. */
+/** A refusal from the counter or from the guard. `code` has a translation under the same name in i18n. */
 export class Problem extends Error {
   constructor(
     readonly code: string,
@@ -8,15 +8,12 @@ export class Problem extends Error {
   }
 }
 
-/** With --demo, /seat?as=12 plays seat 12 without pairing. */
-export const demoSeat = new URLSearchParams(location.search).get('as')
-
 async function call(method: string, path: string, body?: unknown): Promise<any> {
   let response: Response
   try {
     response = await fetch(`/api/${path}`, {
       method,
-      headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(demoSeat ? { 'X-Seat': demoSeat } : {}) },
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {

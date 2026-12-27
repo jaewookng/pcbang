@@ -1,24 +1,8 @@
+// Declaring the commands makes Tauri generate an `allow-…` permission for each one, so that the page gets exactly these
+// and nothing else.
+const COMMANDS: &[&str] = &["hello", "say", "set_mode", "back", "drag", "hide", "quit", "speak"];
+
 fn main() {
-    // Declaring the commands makes Tauri generate an `allow-…` permission for each one, so the
-    // page served by the Python server can be granted exactly these and nothing else.
-    tauri_build::try_build(
-        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
-            "connect",
-            "others",
-            "be_host",
-            "join",
-            "installed",
-            "launch",
-            "set_mode",
-            "back",
-            "drag",
-            "about",
-            "start_with_windows",
-            "choose",
-            "hide",
-            "quit",
-            "speak",
-        ])),
-    )
-    .expect("failed to run tauri-build");
+    let attributes = tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
+    tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

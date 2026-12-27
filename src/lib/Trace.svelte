@@ -1,10 +1,10 @@
 <script lang="ts">
   // The one lively thing on the page: how busy mouse and keyboard were, like the sound on a baby monitor.
   // One bar a pulse, the newest on the right. If nothing moves, it is a dotted line.
+  import { busyness } from './busy'
   import { timeOfDay } from './format'
   import { t } from './i18n.svelte'
-  import { busyness } from './watched'
-
+  
   type Props = { trace: number[]; at: number | null; live: boolean; height?: number }
   let { trace, at, live, height = 104 }: Props = $props()
 

@@ -13,7 +13,7 @@ def hash_password(password: str) -> str:
 
 
 def check_password(password: str, stored: str | None) -> bool:
-    # An unknown login still costs one hash, so timing does not reveal which IDs exist.
+    # An unknown name still costs one hash, so timing does not tell which names exist.
     salt, _, digest = (stored or f"{'00' * 16}${'00' * 32}").partition("$")
     match = hmac.compare_digest(_scrypt(password, bytes.fromhex(salt)), bytes.fromhex(digest))
     return match and stored is not None
@@ -24,7 +24,7 @@ def _scrypt(password: str, salt: bytes) -> bytes:
 
 
 def new_token() -> tuple[str, str]:
-    """A secret for the client and the hash the server keeps."""
+    """A secret for the other side, and the hash that the server keeps."""
     token = secrets.token_urlsafe(32)
     return token, hash_token(token)
 
@@ -33,23 +33,40 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-class Brake:
-    """After `limit` wrong tries, a caller waits until `window` seconds have passed."""
+def digits(length: int) -> str:
+    return f"{secrets.randbelow(10**length):0{length}}"
 
-    def __init__(self, now, limit: int = 5, window: int = 60):
-        self.now, self.limit, self.window = now, limit, window
-        self.misses: dict[str, list[int]] = {}
+
+def letters(length: int) -> str:
+    """To be typed from another screen, so without those that look alike. Eight of them take ages to guess."""
+    return "".join(secrets.choice("ABCDEFGHJKMNPQRSTUVWXYZ23456789") for _ in range(length))
+
+
+class Brake:
+    """After `free` wrong tries each further one has to wait, twice as long every time. With four digits and an hour
+    as the longest wait, somebody who guesses day and night gets about thirty tries a day."""
+
+    def __init__(self, now, free: int = 5, first: int = 60, longest: int = 3600, forgets: int = 6 * 3600):
+        self.now, self.free, self.first, self.longest, self.forgets = now, free, first, longest, forgets
+        self.misses: dict[str, tuple[int, int]] = {}  # how many, and when the last one was
 
     def wait(self, who: str) -> int:
-        recent = [t for t in self.misses.get(who, []) if self.now() - t < self.window]
-        if recent:
-            self.misses[who] = recent
-        else:
-            self.misses.pop(who, None)
-        return self.window - (self.now() - recent[0]) if len(recent) >= self.limit else 0
+        """How many seconds until the next try."""
+        count, at = self.misses.get(who, (0, 0))
+        if count < self.free:
+            return 0
+        pause = min(self.longest, self.first * 2 ** min(count - self.free, 20))
+        return max(0, at + pause - self.now())
 
-    def miss(self, who: str) -> None:
-        self.misses.setdefault(who, []).append(self.now())
+    def miss(self, who: str) -> int:
+        """Counts a wrong try, and returns how many there have been."""
+        now = self.now()
+        if len(self.misses) >= 10_000:
+            self.misses = {w: m for w, m in self.misses.items() if now - m[1] < self.first}
+        count, at = self.misses.get(who, (0, now))
+        count = 1 if now - at > self.forgets else count + 1
+        self.misses[who] = count, now
+        return count
 
     def clear(self, who: str) -> None:
         self.misses.pop(who, None)

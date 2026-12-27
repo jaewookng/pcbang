@@ -4,132 +4,145 @@ from __future__ import annotations
 
 import sqlite3
 
+# Whatever belongs to a family goes with it when the family is deleted.
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS accounts (
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS families (
   id INTEGER PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('member', 'guest')),
-  login TEXT NOT NULL UNIQUE,            -- a member's ID, or the code on a guest's ticket
   name TEXT NOT NULL,
-  secret TEXT,                           -- password hash; a guest signs in with the code alone
-  balance INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0),  -- seconds of prepaid time
+  zone TEXT NOT NULL,                    -- such as Europe/Berlin
+  language TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS sessions (
+CREATE TABLE IF NOT EXISTS adults (
   id INTEGER PRIMARY KEY,
-  seat INTEGER NOT NULL,
-  account INTEGER NOT NULL REFERENCES accounts(id),
-  mode TEXT NOT NULL CHECK (mode IN ('prepaid', 'postpaid')),
-  -- active: clock running. paused: stopped by staff. expired: out of time, seat held for a top-up.
-  -- settling: customer is done and owes money. ended: over.
-  state TEXT NOT NULL CHECK (state IN ('active', 'paused', 'expired', 'settling', 'ended')),
-  away INTEGER NOT NULL DEFAULT 0,       -- screen locked by the customer, clock still running
-  per_hour INTEGER NOT NULL,             -- postpaid price of the seat the session is on now
-  started_at INTEGER NOT NULL,
-  clock_from INTEGER,                    -- when the running clock was last started; NULL if stopped
-  used INTEGER NOT NULL DEFAULT 0,       -- seconds used before clock_from
-  value INTEGER NOT NULL DEFAULT 0,      -- those seconds times the price per hour they were played at
-  expired_at INTEGER,
-  ended_at INTEGER,
-  held INTEGER NOT NULL DEFAULT 0        -- paused because the PC went silent, until it is back
+  family INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  login TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  secret TEXT NOT NULL,                  -- password hash
+  owner INTEGER NOT NULL DEFAULT 0,      -- runs this server, and may invite other families
+  created_at INTEGER NOT NULL,
+  seen_at INTEGER NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS one_session_per_seat ON sessions(seat) WHERE ended_at IS NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS one_session_per_account ON sessions(account) WHERE ended_at IS NULL;
-CREATE TABLE IF NOT EXISTS orders (
-  id INTEGER PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('food', 'time')),
-  seat INTEGER NOT NULL,
-  account INTEGER REFERENCES accounts(id),   -- NULL: time for a guest who has no ticket yet
-  session INTEGER REFERENCES sessions(id),
-  state TEXT NOT NULL CHECK (state IN ('new', 'preparing', 'served', 'cancelled')),
-  method TEXT NOT NULL CHECK (method IN ('cash', 'card')),  -- how the customer wants to pay
-  tender INTEGER,                        -- the note they will hand over, so staff can bring change
-  note TEXT NOT NULL DEFAULT '',
-  total INTEGER NOT NULL,
-  minutes INTEGER NOT NULL DEFAULT 0,
-  paid_at INTEGER,
-  created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS open_orders ON orders(state, paid_at);
-CREATE TABLE IF NOT EXISTS order_lines (
-  order_id INTEGER NOT NULL REFERENCES orders(id),
-  item TEXT NOT NULL,
-  name_en TEXT NOT NULL,
-  name_ko TEXT NOT NULL,
-  price INTEGER NOT NULL,
-  qty INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS lines_of_order ON order_lines(order_id);
--- Money taken. Rows are never edited: a void is a new row with the opposite amount.
-CREATE TABLE IF NOT EXISTS payments (
-  id INTEGER PRIMARY KEY,
-  at INTEGER NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('time', 'food', 'postpaid')),
-  method TEXT NOT NULL CHECK (method IN ('cash', 'card', 'free')),
-  amount INTEGER NOT NULL,
-  minutes INTEGER NOT NULL DEFAULT 0,
-  seat INTEGER,
-  account INTEGER REFERENCES accounts(id),
-  order_id INTEGER REFERENCES orders(id),
-  voids INTEGER UNIQUE REFERENCES payments(id)
-);
-CREATE INDEX IF NOT EXISTS payments_by_time ON payments(at);
-CREATE TABLE IF NOT EXISTS messages (
-  id INTEGER PRIMARY KEY,
-  seat INTEGER NOT NULL,
-  session INTEGER REFERENCES sessions(id),
-  at INTEGER NOT NULL,
-  sender TEXT NOT NULL CHECK (sender IN ('seat', 'counter')),
-  kind TEXT NOT NULL CHECK (kind IN ('text', 'call')),
-  body TEXT NOT NULL DEFAULT '',
-  seen INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS messages_by_seat ON messages(seat, id);
-CREATE TABLE IF NOT EXISTS sold_out (item TEXT PRIMARY KEY);
+CREATE INDEX IF NOT EXISTS adults_of_family ON adults(family);
 CREATE TABLE IF NOT EXISTS tokens (
   hash TEXT PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('staff', 'seat')),
-  seat INTEGER,
-  expires_at INTEGER
+  adult INTEGER NOT NULL REFERENCES adults(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
--- Other PCs that the counter let in as seats.
-CREATE TABLE IF NOT EXISTS pcs (
-  seat INTEGER PRIMARY KEY,
-  name TEXT NOT NULL,                    -- what Windows calls the PC
-  hash TEXT NOT NULL UNIQUE,             -- of the key that the PC made up and shows with everything it asks
-  since INTEGER NOT NULL
+CREATE INDEX IF NOT EXISTS tokens_of_adult ON tokens(adult);
+CREATE TABLE IF NOT EXISTS invites (
+  hash TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('family', 'adult', 'password')),
+  family INTEGER REFERENCES families(id) ON DELETE CASCADE,  -- NULL: a new one
+  adult INTEGER REFERENCES adults(id) ON DELETE CASCADE,     -- whose password it changes
+  expires_at INTEGER NOT NULL
 );
--- What the monitor saw. It forgets after two weeks.
+CREATE TABLE IF NOT EXISTS seats (
+  id INTEGER PRIMARY KEY,
+  family INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  number INTEGER NOT NULL,
+  name TEXT NOT NULL,                    -- of whoever plays there
+  pc TEXT NOT NULL DEFAULT '',           -- what Windows calls the PC
+  version TEXT NOT NULL DEFAULT '',
+  key TEXT UNIQUE,                       -- hash of what the PC shows; NULL until one has joined
+  joined_at INTEGER,
+  seen_at INTEGER,
+  heard INTEGER NOT NULL DEFAULT 0,      -- the number of the last event that came from the PC
+  code TEXT UNIQUE,                      -- hash of what a PC joins with
+  code_until INTEGER,
+  release TEXT NOT NULL,                 -- lets the PC go without the server
+  limits INTEGER NOT NULL DEFAULT 1,
+  week TEXT NOT NULL,                    -- JSON: from Monday on {minutes, from, to}
+  stopped_until INTEGER NOT NULL DEFAULT 0,
+  late_until INTEGER NOT NULL DEFAULT 0, -- time that an adult gave counts outside of the hours as well
+  rules TEXT NOT NULL DEFAULT '{}',      -- JSON: game -> free or never
+  own TEXT NOT NULL DEFAULT '[]',        -- JSON: programs that an adult calls games: {file, name}
+  found TEXT NOT NULL DEFAULT '[]',      -- JSON: the games on the PC: {id, name}
+  UNIQUE (family, number)
+);
+-- Keys of PCs that were let go while they were away. They hear of it when they are back.
+CREATE TABLE IF NOT EXISTS let_go (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS days (
+  seat INTEGER NOT NULL REFERENCES seats(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,                     -- such as 2027-01-31
+  used INTEGER NOT NULL DEFAULT 0,       -- seconds, as the PC counted them
+  extra INTEGER NOT NULL DEFAULT 0,      -- seconds that an adult or a code gave
+  allow INTEGER,                         -- seconds that the day had, kept once it is over
+  PRIMARY KEY (seat, day)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS codes (
+  id INTEGER PRIMARY KEY,
+  seat INTEGER NOT NULL REFERENCES seats(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  minutes INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE (seat, code)
+);
+CREATE TABLE IF NOT EXISTS asks (
+  id INTEGER PRIMARY KEY,
+  seat INTEGER NOT NULL REFERENCES seats(id) ON DELETE CASCADE,
+  minutes INTEGER NOT NULL,
+  note TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  answer INTEGER,                        -- minutes, 0 for a no
+  answered_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS asks_of_seat ON asks(seat, id);
+CREATE TABLE IF NOT EXISTS snacks (
+  id INTEGER PRIMARY KEY,
+  family INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  gone INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS snacks_of_family ON snacks(family);
+CREATE TABLE IF NOT EXISTS orders (
+  id INTEGER PRIMARY KEY,
+  seat INTEGER NOT NULL REFERENCES seats(id) ON DELETE CASCADE,
+  state TEXT NOT NULL CHECK (state IN ('new', 'coming', 'served', 'cancelled')),
+  items TEXT NOT NULL,                   -- JSON: {name, count}
+  note TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS orders_of_seat ON orders(seat, id);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY,
+  seat INTEGER NOT NULL REFERENCES seats(id) ON DELETE CASCADE,
+  at INTEGER NOT NULL,
+  sender TEXT NOT NULL,                  -- empty: the seat. Otherwise the name of the adult
+  kind TEXT NOT NULL CHECK (kind IN ('text', 'call')),
+  body TEXT NOT NULL,
+  seen INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS messages_of_seat ON messages(seat, id);
+-- What lasted: the PC was on, a game was open.
 CREATE TABLE IF NOT EXISTS spans (
   id INTEGER PRIMARY KEY,
-  seat INTEGER NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('on', 'game', 'still')),  -- still: nobody uses mouse or keyboard
-  game TEXT NOT NULL DEFAULT '',
-  name TEXT NOT NULL DEFAULT '',
+  seat INTEGER NOT NULL REFERENCES seats(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('on', 'game')),
+  game TEXT NOT NULL,
+  name TEXT NOT NULL,
   started_at INTEGER NOT NULL,
-  ended_at INTEGER NOT NULL              -- or when it was last seen
+  ended_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS spans_by_end ON spans(ended_at);
+CREATE INDEX IF NOT EXISTS spans_of_seat ON spans(seat, ended_at);
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY,
-  seat INTEGER NOT NULL,
+  seat INTEGER NOT NULL REFERENCES seats(id) ON DELETE CASCADE,
   at INTEGER NOT NULL,
   kind TEXT NOT NULL,
-  detail TEXT NOT NULL DEFAULT '{}'      -- JSON
+  detail TEXT NOT NULL                   -- JSON
 );
-CREATE INDEX IF NOT EXISTS events_by_time ON events(at);
+CREATE INDEX IF NOT EXISTS events_of_seat ON events(seat, at);
 """
 
 
 def connect(path: str) -> sqlite3.Connection:
-    # check_same_thread is off because the test client opens the app from another thread; the
-    # server itself only ever touches the connection from its event loop.
+    # check_same_thread is off because the test client opens the app from another thread. The server itself only ever
+    # touches the connection from its event loop.
     db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode = WAL")
-    db.execute("PRAGMA synchronous = FULL")  # a PC that crashes loses nothing that was already on a screen
+    db.execute("PRAGMA synchronous = NORMAL")  # a power cut may take the last moments, and the PCs say those again
     db.execute("PRAGMA foreign_keys = ON")
     db.executescript(SCHEMA)
-    if not any(column["name"] == "held" for column in db.execute("PRAGMA table_info(sessions)")):  # from before version 0.4.0
-        db.execute("ALTER TABLE sessions ADD COLUMN held INTEGER NOT NULL DEFAULT 0")
     return db

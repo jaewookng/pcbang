@@ -1,5 +1,5 @@
 # Tests everything, builds the installer and uses it on a fresh Windows machine. A version tag such as
-# v0.4.0 then publishes it, so that it can be downloaded without a GitHub account.
+# v0.5.0 then publishes it, so that it can be downloaded without a GitHub account.
 name: Windows app
 
 on:
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -29,10 +29,37 @@ jobs:
       - name: Test the server
         working-directory: server
         run: uv run pytest -q
-      - name: Play an evening through the screens
+      - name: Test the guard
+        working-directory: src-tauri
+        run: cargo test -p pcbang-guard && cargo build -p pcbang-guard --bins --examples
+      - name: Play a day through the screens
         run: |
-          npx playwright-core install webkit
+          npx playwright-core install --with-deps webkit
           npm run story
+
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run the server the way a host does
+        run: |
+          docker build -t pcbang .
+          docker run -d --name counter -p 9000:9000 -e PORT=9000 -e PCBANG_SETUP_CODE=example pcbang
+          curl -sSf --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9000/api/ping
+          curl -sSf -H 'content-type: application/json' http://127.0.0.1:9000/api/set-up \
+            -d '{"code":"example","login":"Sejin","password":"kimchi stew","family":"Home","zone":"Asia/Seoul","language":"ko"}'
+          docker restart counter
+          curl -sSf --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9000/api/ping | grep '"claimed":true'
+      - name: Run it behind a proxy that encrypts, and have a PC join it
+        run: |
+          (cd src-tauri && cargo build -p pcbang-guard)
+          echo PCBANG_DOMAIN=localhost > .env
+          docker compose up -d
+          timeout 60 sh -c 'until docker compose exec -T door cat /data/caddy/pki/authorities/local/root.crt > proxy.crt; do sleep 1; done'
+          export SSL_CERT_FILE=$PWD/proxy.crt NODE_EXTRA_CA_CERTS=$PWD/proxy.crt
+          curl -sSf --retry 20 --retry-delay 1 --retry-all-errors --cacert proxy.crt https://localhost/api/ping
+          node e2e/host.mjs https://localhost "$(docker compose logs counter | grep -o 'code: .*' | cut -c7-)"
 
   build:
     runs-on: windows-latest
@@ -46,12 +73,12 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - run: npm ci
       - run: npm run build
-      - name: Pack the server
+      - name: Collect the guard and the server
         shell: bash
-        run: src-tauri/bundle-server.sh
-      - name: Test the app
+        run: src-tauri/collect.sh
+      - name: Test the app and the guard
         working-directory: src-tauri
-        run: cargo test --release
+        run: cargo test --release --workspace
       - name: Build the installer
         run: npm run tauri build
       - uses: actions/upload-artifact@v7
@@ -65,9 +92,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        play: [windows, watch]
+        story: [windows, wall]
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -79,9 +106,12 @@ jobs:
           name: PC Bang installer
           path: installer
       - run: npm ci
+      - name: Fetch the last version that had no guard
+        shell: bash
+        run: curl -sSfL --retry 3 -o older.exe https://github.com/jaewookng/pcbang/releases/download/v0.4.2/PC-Bang-setup.exe
       - name: Install the app and use it
         shell: bash
-        run: node e2e/${{ matrix.play }}.mjs installer/*.exe
+        run: node e2e/${{ matrix.story }}.mjs installer/*.exe older.exe
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')

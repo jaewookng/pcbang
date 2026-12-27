@@ -1,6 +1,6 @@
-/* A PC room with the lights off: neutral graphite, one signal yellow that means "look here", and
-   paper for anything that is about money. Do Hyeon, cut like old Korean shop signs, is for what
-   has to be read from across the room. */
+/* A PC room with the lights off: neutral graphite, one signal yellow that means "look here", and paper for whatever
+   goes from hand to hand: orders, wishes and labels. Do Hyeon, cut like old Korean shop signs, is for what has to be
+   read from across the room. */
 
 @font-face {
   font-family: 'Do Hyeon';
@@ -209,6 +209,25 @@ svg.lucide {
   color: var(--stop);
 }
 
+.toast {
+  position: fixed;
+  z-index: 10;
+  left: 50%;
+  bottom: 32px;
+  width: max-content;
+  max-width: min(640px, calc(100vw - 32px));
+  transform: translateX(-50%);
+  padding: 12px 20px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--signal-ink);
+  font-weight: 500;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+.toast.lost {
+  background: var(--stop);
+  color: #1b0a0b;
+}
 /* Most lines are back before anyone has to know. */
 .toast.lost {
   animation: late 0s 1.5s backwards;
@@ -218,7 +237,7 @@ svg.lucide {
     visibility: hidden;
   }
 }
-/* The slip: a ruled paper form. Money, and only money, is on paper. */
+/* The slip: what waits for an adult, and what somebody has ordered. */
 .slip {
   background: var(--paper);
   color: var(--paper-ink);
@@ -249,26 +268,6 @@ svg.lucide {
 .slip :focus-visible {
   outline-color: var(--paper-ink);
 }
-.slip .row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--paper-line);
-}
-.slip .row > :last-child {
-  text-align: right;
-}
-.slip .total {
-  border-top: 3px double var(--paper-ink);
-  border-bottom: 0;
-  margin-top: 8px;
-  padding-top: 12px;
-  font-size: 20px;
-  font-weight: 700;
-}
-
 .muted {
   color: var(--ink-2);
 }

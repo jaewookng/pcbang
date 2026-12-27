@@ -1,386 +1,348 @@
-import inspect
-import mimetypes
+import json
 import re
-import time
-from dataclasses import replace
-from ipaddress import IPv4Address
-from types import SimpleNamespace
+import threading
+from contextlib import contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from pcbang import demo
-from pcbang.web import counter_pin, create_app, set_staff_password
+from pcbang import PROTOCOL, __version__
+from pcbang.web import create_app
+
+from .conftest import ZONE
+
+WORDS = "correct horse"
 
 
 @pytest.fixture
-def app(club, monkeypatch):
-    monkeypatch.setattr("pcbang.web.CLOCK_JUMP", 10**9)  # these tests move the clock on purpose
-    set_staff_password(club, "counter-pass")
-    return create_app(club)
+def app(house):
+    return create_app(house, "SETUP123")
 
 
 @pytest.fixture
-def counter(app):
+def page(app):
+    """A browser that nobody has signed in with."""
     with TestClient(app) as client:
-        assert client.post("/api/counter/sign-in", json={"password": "counter-pass"}).status_code == 200
         yield client
 
 
+def ok(response):
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def error(response):
+    assert response.status_code >= 400
+    return response.json()["error"]
+
+
 @pytest.fixture
-def pair(app, counter):
-    def pair(seat):
-        code = counter.post("/api/counter/pairing-code").json()["code"]
-        client = TestClient(app)
-        assert client.post("/api/seat/pair", json={"seat": seat, "code": code}).json() == {"seat": seat}
-        return client
-
-    return pair
+def mina(page):
+    ok(page.post("/api/set-up", json={"code": "SETUP123", "login": "Mina", "password": WORDS, "family": "Home", "zone": ZONE, "language": "en"}))
+    return page
 
 
-def next_of(ws, kind):
-    patience = time.monotonic() + 15  # at least a beat comes every ten seconds
-    while time.monotonic() < patience:
-        message = ws.receive_json()
-        if message["type"] == kind:
-            return message["data"]
-    raise AssertionError(f"no {kind}")
-
-
-def test_everything_at_the_counter_needs_staff(app):
-    outsider = TestClient(app)
-    routes = [(m, r.path) for r in app.routes if getattr(r, "path", "").startswith("/api/counter/") for m in r.methods - {"HEAD"}]
-    assert len(routes) >= 20
-    for method, path in routes:
-        if path in ("/api/counter/sign-in", "/api/counter/sign-out"):
-            continue
-        url = re.sub(r"\{\w+\}", "1", path)
-        assert outsider.request(method, url, json={}).status_code == 401, path
-
-
-def test_nothing_touches_the_database_from_another_thread(app):
-    """FastAPI runs plain functions on threads of their own. Two of them at once broke the connection, which looked
-    as if somebody had been signed out."""
-
-    def calls(dependant):
-        yield dependant.call
-        for other in dependant.dependencies:
-            yield from calls(other)
-
-    ours = {call for route in app.routes if hasattr(route, "dependant") for call in calls(route.dependant)}
-    assert len(ours) > 40
-    assert [call.__qualname__ for call in ours if not inspect.iscoroutinefunction(call)] == []
-
-
-def test_everything_at_a_seat_needs_pairing(app):
-    outsider = TestClient(app)
-    open_routes = {"/api/seat/pair", "/api/seat/knock"}
-    for path in (r.path for r in app.routes if getattr(r, "path", "").startswith("/api/seat/") and r.path not in open_routes):
-        assert outsider.post(path, json={}, headers={"X-Seat": "1"}).status_code == 401, path
-        assert outsider.post(path + "?as=1", json={}).status_code == 401, path
-
-
-def test_sockets_need_the_right_cookie(app, pair):
-    seat = pair(1)
-    for client, path in ((TestClient(app), "/ws/seat?as=1"), (TestClient(app), "/ws/counter"), (seat, "/ws/counter")):
-        with pytest.raises(WebSocketDisconnect) as e, client.websocket_connect(path) as ws:
-            ws.receive_json()
-        assert e.value.code == 4401
-
-
-def test_other_sites_cannot_act_or_listen(app, counter, pair):
-    evil = {"Origin": "http://evil.example"}
-    assert counter.post("/api/counter/pairing-code", headers=evil).status_code == 403
-    with pytest.raises(WebSocketDisconnect), counter.websocket_connect("/ws/counter", headers=evil) as ws:
-        ws.receive_json()
-    assert counter.post("/api/counter/pairing-code", headers={"Origin": "http://testserver"}).status_code == 200
-
-
-def test_guessing_the_counter_password_is_slowed_down(app, clock):
+@pytest.fixture
+def noah(app, mina):
+    """From another family, in another browser."""
+    code = ok(mina.post("/api/invites", json={"kind": "family"}))["code"]
     client = TestClient(app)
-    for _ in range(5):
-        assert client.post("/api/counter/sign-in", json={"password": "guess"}).status_code == 401
-    locked = client.post("/api/counter/sign-in", json={"password": "counter-pass"})
-    assert (locked.status_code, locked.json()["error"]) == (429, "too_many_tries")
+    ok(client.post("/api/invite", json={"code": code, "login": "Noah", "password": WORDS, "family": "Elsewhere", "zone": ZONE}))
+    return client
+
+
+class Pc:
+    """What the guard on a PC says and hears."""
+
+    def __init__(self, ws):
+        self.ws, self.key = ws, None
+        self.door = self.hear("door")
+
+    def say(self, kind, **data):
+        self.ws.send_text(json.dumps({"type": kind, **data}))
+
+    def hear(self, kind):
+        """The next of this kind. What else comes is only news."""
+        while True:
+            message = self.ws.receive_json()
+            if message["type"] == kind:
+                return message
+
+    def do(self, what, **data):
+        self.say("do", id=1, what=what, **data)
+        return {k: v for k, v in self.hear("done").items() if k not in ("type", "now", "id")}
+
+
+class Counter:
+    """An open page of an adult."""
+
+    def __init__(self, ws):
+        self.ws, self.last = ws, {}
+
+    def wait(self, for_):
+        """Until that is so. A page only ever keeps the newest of each kind."""
+        while not self.last.keys() >= {"house", "live"} or not for_(self.last["house"]["seats"], self.last["live"]["pcs"]):
+            message = self.ws.receive_json()
+            self.last[message["type"]] = message
+        return self.last["house"]["seats"], self.last["live"]["pcs"]
+
+
+@contextmanager
+def pc(client, code=None, key=None):
+    with client.websocket_connect("/ws/pc") as ws:
+        pc = Pc(ws)
+        if code:
+            pc.say("join", code=code, version="0.5.0", pc="DESKTOP-1")
+            pc.key = pc.hear("joined")["key"]
+        else:
+            pc.say("hello", key=key, version="0.5.0", pc="DESKTOP-1")
+        yield pc
+
+
+def seat(client, name="Kid"):
+    return ok(client.post("/api/seats", json={"name": name}))["code"]
+
+
+# ---- coming in --------------------------------------------------------------------------
+
+
+def test_the_first_adult_needs_the_code_of_the_server(page):
+    assert ok(page.get("/api/ping")) == {"app": "pcbang", "version": __version__, "protocol": PROTOCOL, "home": False, "claimed": False, "demo": False}
+    form = {"code": "nope", "login": "Mina", "password": WORDS, "family": "", "zone": ZONE, "language": "en"}
+    assert error(page.post("/api/set-up", json=form)) == "wrong_code"
+    assert error(page.post("/api/set-up", json={**form, "code": "SETUP123", "password": "short"})) == "password_too_short"
+    ok(page.post("/api/set-up", json={**form, "code": " setup 123 "}))
+    assert ok(page.get("/api/me"))["owner"] and ok(page.get("/api/ping"))["claimed"]
+    assert error(page.post("/api/set-up", json={**form, "code": "SETUP123", "login": "Eve"})) == "claimed"
+
+
+def test_signing_in_and_out(app, mina):
+    other = TestClient(app)
+    assert error(other.get("/api/me")) == "sign_in_first"
+    assert error(other.post("/api/sign-in", json={"login": "Mina", "password": "wrong"})) == "wrong_password"
+    assert error(other.post("/api/sign-in", json={"login": "Nobody", "password": WORDS})) == "wrong_password"
+    ok(other.post("/api/sign-in", json={"login": "mina", "password": WORDS}))
+    assert ok(other.get("/api/me"))["login"] == "Mina"
+    ok(other.post("/api/sign-out"))
+    assert error(other.get("/api/me")) == "sign_in_first"
+    assert ok(mina.get("/api/me"))
+
+
+def test_whoever_guesses_does_not_lock_out_the_adult(app, mina, clock):
+    stranger = TestClient(app)
+    for _ in range(10):
+        assert error(stranger.post("/api/sign-in", json={"login": "Mina", "password": "wrong"})) == "wrong_password"
+    late = stranger.post("/api/sign-in", json={"login": "Mina", "password": WORDS})
+    assert error(late) == "too_many_tries" and late.json()["wait"] == 60
+    ok(mina.post("/api/sign-out"))
+    ok(mina.post("/api/sign-in", json={"login": "Mina", "password": WORDS}))
     clock.forward(minutes=1)
-    assert client.post("/api/counter/sign-in", json={"password": "counter-pass"}).status_code == 200
+    ok(stranger.post("/api/sign-in", json={"login": "Mina", "password": WORDS}))
 
 
-def test_guessing_codes_is_slowed_down(pair, club):
-    seat, code = pair(1), club.sell_ticket(1, 60)
-    for _ in range(5):
-        assert seat.post("/api/seat/ticket", json={"ticket": "000000"}).status_code == 401
-    assert seat.post("/api/seat/ticket", json={"ticket": code}).status_code == 429
+def test_a_new_password(app, mina):
+    other = TestClient(app)
+    ok(other.post("/api/sign-in", json={"login": "Mina", "password": WORDS}))
+    assert error(mina.post("/api/password", json={"old": "wrong", "new": "battery staple"})) == "wrong_password"
+    ok(mina.post("/api/password", json={"old": WORDS, "new": "battery staple"}))
+    assert ok(mina.get("/api/me")) and error(other.get("/api/me")) == "sign_in_first"
 
 
-def test_pairing_code_expires_and_repairing_replaces_the_old_pc(app, counter, pair, clock):
-    old = pair(1)
-    new = pair(1)
-    assert old.post("/api/seat/call").status_code == 401
-    assert new.post("/api/seat/call").status_code == 200
-    code = counter.post("/api/counter/pairing-code").json()["code"]
-    clock.forward(minutes=15)
-    assert TestClient(app).post("/api/seat/pair", json={"seat": 2, "code": code}).json() == {"error": "wrong_code"}
+def test_an_invitation(app, mina, noah):
+    assert ok(noah.get("/api/me")) == {"id": 2, "login": "Noah", "owner": False, "home": False}
+    code = ok(noah.post("/api/invites", json={"kind": "adult"}))["code"]
+    assert ok(TestClient(app).get("/api/invite", params={"code": code})) == {"kind": "adult", "family": "Elsewhere", "login": None}
+    assert error(noah.post("/api/invites", json={"kind": "family"})) == "owner_only"
+    assert [f["name"] for f in ok(mina.get("/api/families"))] == ["Home", "Elsewhere"]
 
 
-def test_no_code_pairs_before_staff_ask_for_one(app):
-    for code in ("", " ", "000000"):
-        assert TestClient(app).post("/api/seat/pair", json={"seat": 1, "code": code}).status_code == 401
-
-
-def test_staff_session_ends_after_the_shift(counter, clock):
-    clock.forward(minutes=16 * 60)
-    assert counter.get("/api/counter/members").status_code == 401
-
-
-def test_new_staff_password_signs_everyone_out(counter, club):
-    set_staff_password(club, "another-pass")
-    assert counter.get("/api/counter/members").status_code == 401
-
-
-def test_an_evening_end_to_end(counter, pair, club, clock):
-    """Join, buy time at the sign-in screen, order ramen, get it, leave: both screens follow along."""
-    seat = pair(3)
-    with counter.websocket_connect("/ws/counter") as floor, seat.websocket_connect("/ws/seat") as screen:
-        assert next_of(screen, "venue")["name"]["en"] == "Test"
-        assert next_of(screen, "seat") == {"seat": 3, "session": None, "orders": [], "messages": []}
-        assert seat.post("/api/seat/join", json={"login": "Mina", "password": "ramen123", "name": "Mina"}).status_code == 200
-        no_time = seat.post("/api/seat/sign-in", json={"login": "mina", "password": "ramen123"})
-        assert (no_time.status_code, no_time.json()) == (409, {"error": "no_time"})
-        order = seat.post("/api/seat/time", json={"minutes": 60, "method": "cash", "login": "mina", "password": "ramen123"}).json()["order"]
-        assert next_of(floor, "alert") == {"kind": "time", "seat": 3, "order": order}
-        assert counter.post(f"/api/counter/orders/{order}/pay", json={"method": "cash"}).json() == {"ticket": None}
-        while not (view := next_of(screen, "seat"))["session"]:
-            pass
-        assert (view["session"]["name"], view["session"]["left"]) == ("Mina", 3600)
-
-        food = seat.post("/api/seat/food", json={"items": {"ramen": 1}, "method": "card"}).json()["order"]
-        assert next_of(floor, "alert") == {"kind": "order", "seat": 3, "order": food}
-        for step in ("advance", "advance", "pay"):
-            assert counter.post(f"/api/counter/orders/{food}/{step}", json={"method": "card"}).status_code == 200
-        while next_of(screen, "seat")["orders"][0]["state"] != "served":
-            pass
-        clock.forward(minutes=20)
-        assert seat.post("/api/seat/leave").status_code == 200
-        while next_of(screen, "seat")["session"]:
-            pass
-    assert counter.get("/api/counter/members?q=min").json()[0]["left"] == 40 * 60
-    assert counter.get("/api/counter/sales").json()["totals"]["total"] == 5500
-
-
-def test_refusals_carry_their_details(pair, club, mina):
-    club.sign_in(1, "mina", "ramen123")
-    answer = pair(2).post("/api/seat/sign-in", json={"login": "mina", "password": "ramen123"})
-    assert (answer.status_code, answer.json()) == (409, {"error": "in_use_elsewhere", "seat": 1})
-
-
-@pytest.mark.parametrize("body", [{}, {"items": {"ramen": "x"}, "method": "cash"}, {"items": {"ramen": 1}, "method": "bitcoin"}, {"items": {"ramen": 1}, "method": "cash", "tender": -5}])
-def test_malformed_orders(pair, club, mina, body):
-    club.sign_in(1, "mina", "ramen123")
-    assert pair(1).post("/api/seat/food", json=body).status_code == 422
-
-
-def test_sold_out_reaches_the_seats(counter, pair):
-    with pair(1).websocket_connect("/ws/seat") as ws:
-        assert next_of(ws, "sold_out") == []
-        counter.post("/api/counter/menu/cola", json={"sold_out": True})
-        assert next_of(ws, "sold_out") == ["cola"]
-
-
-def test_pages_are_locked_down(app):
-    response = TestClient(app).get("/api/ping")
-    assert response.json()["app"] == "pcbang"
-    assert "default-src 'self'" in response.headers["content-security-policy"]
-
-
-def test_screens_load_where_windows_calls_scripts_plain_text(club):
-    mimetypes.add_type("text/plain", ".js")  # what some programs leave in the registry
-    client = TestClient(create_app(club))
-    script = re.search(r'src="(/assets/[^"]+\.js)"', client.get("/counter").text)[1]
-    assert client.get(script).headers["content-type"].startswith("text/javascript")
-
-
-def test_demo_evening_is_plausible(club, clock):
-    from pathlib import Path
-
-    from pcbang import db
-    from pcbang.club import Club
-    from pcbang.venue import load
-
-    busy = Club(load(Path(__file__).parent.parent / "venue.toml"), db.connect(":memory:"), clock)
-    demo.fill(busy)
-    floor = busy.floor_view()
-    states = [s["session"]["state"] for s in floor["seats"] if s["session"]]
-    assert len(states) >= 18 and {"active", "paused", "settling"} <= set(states)
-    assert floor["today"]["total"] > 50_000 and len(floor["orders"]) >= 4
-    with TestClient(create_app(busy, demo=True)) as client:
-        assert client.post("/api/seat/sign-in", json={"login": "demo", "password": demo.PASSWORD}, headers={"X-Seat": "12"}).status_code == 200
-
-
-def test_diskless_seats_are_known_by_address(club):
-    club.venue = replace(club.venue, first_seat_ip=IPv4Address("192.168.0.101"))
-    app = create_app(club)
-    assert TestClient(app, client=("192.168.0.103", 50000)).post("/api/seat/call").status_code == 200
-    assert club.floor_view()["seats"][2]["unread"]
-    assert TestClient(app, client=("192.168.0.99", 50000)).post("/api/seat/call").status_code == 401
-
-
-def test_a_seat_that_drops_out_is_noticed_and_a_reload_is_not(pair, club, app, mina, monkeypatch):
-    club.sign_in(1, "mina", "ramen123")
-    seat, hub, at = pair(1), app.state.hub, [1000.0]
-    monkeypatch.setattr("pcbang.web.time", SimpleNamespace(time=time.time, monotonic=lambda: at[0]))
-    with seat.websocket_connect("/ws/seat") as ws:
-        next_of(ws, "seat")
-    hub.sweep()
-    assert 1 in club.online
-    with seat.websocket_connect("/ws/seat") as ws:  # back within a moment
-        next_of(ws, "seat")
-        at[0] += 60
-        hub.sweep()
-        assert 1 in club.online
-    club.alerts.clear()
-    at[0] += 6
-    hub.sweep()
-    assert 1 not in club.online and club.alerts == [{"kind": "offline", "seat": 1}]
-
-
-@pytest.mark.parametrize("minutes", [50, -50])
-def test_setting_the_clock_of_the_server_costs_nobody_time(counter, club, clock, mina, monkeypatch, minutes):
-    monkeypatch.setattr("pcbang.web.CLOCK_JUMP", 30)
-    monkeypatch.setattr("pcbang.web.BEAT", 1)
-    club.sign_in(1, "mina", "ramen123")
-    with counter.websocket_connect("/ws/counter") as screen:
-        next_of(screen, "beat")
-        clock.forward(minutes=minutes)
-        for _ in range(3):  # one may have been on its way already
-            next_of(screen, "beat")
-    assert club.seat_view(1)["session"]["left"] == 3600
-
-
-def test_a_pc_in_use_stays_paired(pair, app):
-    seat = pair(2)
-    cookie = seat.get("/seat").headers["set-cookie"].lower()
-    assert cookie.startswith(f"pcbang_seat={seat.cookies['pcbang_seat']};".lower())
-    assert "max-age=34560000" in cookie and "httponly" in cookie and "samesite=strict" in cookie
-    assert "set-cookie" not in seat.get("/counter").headers
-    assert "set-cookie" not in TestClient(app).get("/seat").headers
-
-
-@pytest.fixture
-def alone(club, monkeypatch):
-    """Seat 4 is real and runs the server. The others are only for show."""
-    monkeypatch.setattr("pcbang.web.CLOCK_JUMP", 10**9)
-    club.host = 4
-    club.find_pcs()
-    return create_app(club, address=lambda: "http://192.168.0.10:8787")
-
-
-HERE = {"base_url": "http://127.0.0.1:8787", "client": ("127.0.0.1", 50000)}
-IPAD = {"base_url": "http://192.168.0.10:8787", "client": ("192.168.0.55", 50000)}
-
-
-def socket(client, path):
-    """The test client would open every socket at its own made-up address."""
-    return client.websocket_connect(f"ws://{client.base_url.netloc.decode()}{path}")
-
-
-def test_the_pc_that_runs_the_server_is_a_seat(alone):
-    with TestClient(alone, **HERE) as here:
-        assert here.get("/api/ping").json()["host"] == 4, "the app tells its own server from any other by this"
-        with socket(here, "/ws/seat") as ws:
-            assert next_of(ws, "seat")["seat"] == 4
-            assert next_of(ws, "beat") == "http://192.168.0.10:8787"
-        assert here.post("/api/seat/call").status_code == 200
-
-
-# The second one: a web page that points its own name at the PC, and so gets to it from the PC itself.
-@pytest.mark.parametrize("who", [IPAD, {**HERE, "base_url": "http://evil.example:8787"}])
-def test_nobody_else_is_the_seat_or_sees_the_pin(alone, who):
-    other = TestClient(alone, **who)
-    assert other.post("/api/seat/call").status_code == 401
-    with pytest.raises(WebSocketDisconnect), socket(other, "/ws/seat") as ws:
+def test_other_pages_cannot_do_anything(mina):
+    assert error(mina.post("/api/seats", json={"name": "Kid"}, headers={"Origin": "https://evil.example"})) == "bad_origin"
+    ok(mina.post("/api/seats", json={"name": "Kid"}, headers={"Origin": "http://testserver"}))
+    assert mina.post("/api/seats", content=b"x" * 70_000).status_code == 413
+    with pytest.raises(WebSocketDisconnect) as e, mina.websocket_connect("/ws/counter", headers={"Origin": "https://evil.example"}) as ws:
         ws.receive_json()
+    assert e.value.code == 4401
+    with pytest.raises(WebSocketDisconnect) as e, mina.websocket_connect("/ws/pc", headers={"Origin": "http://testserver"}) as ws:
+        ws.receive_json()
+    assert e.value.code == 4403
 
 
-def test_the_counter_opens_with_the_pin_on_the_seats_screen(alone, club):
-    set_staff_password(club, "from-an-older-version")
-    with TestClient(alone, **HERE) as here, socket(here, "/ws/seat") as ws:
-        pin = next_of(ws, "pin")
-    assert re.fullmatch(r"\d{6}", pin)
-    ipad = TestClient(alone, **IPAD)
-    assert ipad.post("/api/counter/sign-in", json={"password": "from-an-older-version"}).json() == {"error": "wrong_pin"}
-    assert ipad.post("/api/counter/sign-in", json={"password": pin}).status_code == 200
-    assert counter_pin(club) == pin and ipad.get("/api/counter/members").status_code == 200, "it stays the same"
-    set_staff_password(club, "something-else")
-    assert counter_pin(club) != "something-else"
-    assert ipad.post("/api/counter/sign-in", json={"password": counter_pin(club)}).status_code == 200
+def test_cookies_are_kept_from_pages_and_from_plain_lines(app, house):
+    client = TestClient(app, base_url="https://testserver")
+    house.new_family("Mina", "x", "", ZONE, "en", owner=True)
+    code = house.invite(house.secret_of("Mina")[0], "adult")["code"]
+    response = client.post("/api/invite", json={"code": code, "login": "Ada", "password": WORDS})
+    for cookie in response.headers.get_list("set-cookie"):
+        assert "HttpOnly" in cookie and "Secure" in cookie and "SameSite=strict" in cookie
+    assert "max-age" in response.headers["strict-transport-security"] and "default-src 'self'" in response.headers["content-security-policy"]
 
 
-def test_the_pin_is_gone_while_a_counter_is_open(alone, club):
-    pin = counter_pin(club)
-    with TestClient(alone, **HERE) as here:
-        here.post("/api/counter/sign-in", json={"password": pin})
-        with socket(here, "/ws/seat") as seat:
-            assert next_of(seat, "pin") == pin
-            with socket(here, "/ws/counter"):
-                assert next_of(seat, "pin") is None
-                with socket(here, "/ws/counter"):
-                    pass
-                with socket(here, "/ws/seat") as reloaded:
-                    assert next_of(reloaded, "pin") is None, "one counter is still open"
-            while not (shown := next_of(seat, "pin")):
+def test_nobody_gets_anywhere_without_signing_in(app, page):
+    routes = [r for r in app.routes if getattr(r, "path", "").startswith("/api/")]
+    free = {"/api/ping", "/api/set-up", "/api/sign-in", "/api/sign-out", "/api/invite"}
+    assert len(routes) > 25
+    for route in routes:
+        if route.path not in free:
+            for method in route.methods - {"HEAD"}:
+                answer = page.request(method, re.sub(r"{\w+}", "1", route.path), json={} if method == "POST" else None)
+                assert answer.status_code == 401 and answer.json()["error"] == "sign_in_first", (method, route.path, answer.text)
+
+
+# ---- PCs --------------------------------------------------------------------------------
+
+
+def test_a_pc_joins_and_comes_back(mina):
+    with pc(mina, seat(mina, "Min")) as first:
+        plan = first.hear("plan")
+        assert (plan["seat"], plan["name"], plan["limits"], len(plan["days"])) == (7, "Min", True, 15)
+        assert first.hear("view")["snacks"] and first.door["protocol"] == PROTOCOL
+    with pc(mina, key=first.key) as again:
+        assert again.hear("plan")["seat"] == 7
+
+
+def test_who_may_not_join(mina):
+    for words, code in (({"type": "join", "code": "NOPE", "version": "", "pc": ""}, "wrong_code"), ({"type": "hello", "key": "x", "version": "", "pc": ""}, "unknown_pc"),
+                        ({"type": "state"}, "bad_request"), ({"type": "nonsense"}, "bad_request"),
+                        ({"type": "claim", "secret": "SETUP123", "login": "Eve", "password": WORDS, "name": "Kid", "zone": ZONE, "language": "en", "version": "", "pc": ""}, "bad_request")):
+        with mina.websocket_connect("/ws/pc") as ws:
+            assert ws.receive_json()["type"] == "door"
+            ws.send_text(json.dumps(words))
+            assert ws.receive_json()["error"] == code
+            with pytest.raises(WebSocketDisconnect):
+                ws.receive_json()
+
+
+def test_the_counter_follows_a_pc(mina, clock):
+    code = seat(mina)
+    with mina.websocket_connect("/ws/counter") as ws:
+        counter = Counter(ws)
+        counter.wait(lambda seats, pcs: seats[0]["joined_at"] is None and pcs == {})
+        with pc(mina, code) as kid:
+            counter.wait(lambda seats, pcs: seats[0]["joined_at"] == clock() and pcs.get("7", {}).get("online"))
+            while not kid.hear("watch")["on"]:
                 pass
-            assert shown == pin
+            game = {"id": "cs2", "name": "Counter-Strike 2", "since": clock() - 60, "counts": True}
+            kid.say("state", idle=3, level=7, games=[game], used={"2027-01-13": 60}, found=[{"id": "cs2", "name": "Counter-Strike 2"}])
+            _, pcs = counter.wait(lambda seats, pcs: pcs["7"].get("games") == [game] and seats[0]["found"] and seats[0]["today"]["used"] == 60)
+            assert pcs["7"]["trace"] == [7]
+            kid.say("bye", why="asleep")
+        _, pcs = counter.wait(lambda seats, pcs: not pcs["7"]["online"])
+        assert pcs["7"]["gone"] == "asleep" and pcs["7"]["games"] == []
 
 
-def test_a_guest_from_the_sale_to_the_last_minute(alone, club, clock):
-    """The counter sells an hour, the label says the code, and typing it in starts the clock."""
-    with TestClient(alone, **HERE) as here:
-        here.post("/api/counter/sign-in", json={"password": counter_pin(club)})
-        with socket(here, "/ws/counter") as floor, socket(here, "/ws/seat") as screen:
-            code = here.post("/api/counter/seats/4/guest", json={"minutes": 60, "method": "card"}).json()["ticket"]
-            while not (ticket := next_of(floor, "floor")["seats"][3]["ticket"]):
-                pass
-            assert ticket == {"code": code, "account": ticket["account"], "left": 3600}
-            assert here.post("/api/seat/ticket", json={"ticket": code[1:]}).status_code == 200
-            while not (session := next_of(screen, "seat")["session"]):
-                pass
-            assert (session["ticket"], session["left"]) == (code, 3600)
-            assert here.post("/api/counter/seats/4/guest", json={"minutes": 60}).json() == {"error": "seat_taken"}
-        clock.forward(minutes=60)
-        club.tick()
-        clock.forward(minutes=3)
-        club.tick()
-        assert here.post("/api/seat/ticket", json={"ticket": code}).json() == {"error": "no_time"}
-        assert here.post("/api/counter/seats/4/guest", json={"minutes": None}).json() == {}
-        assert club.seat_view(4)["session"]["mode"] == "postpaid"
+def test_what_a_kid_wants_and_what_comes_back(mina):
+    with pc(mina, seat(mina)) as kid:
+        kid.hear("plan")
+        assert kid.do("ask", minutes=30, text="Please") == {}
+        with mina.websocket_connect("/ws/counter") as ws:
+            house = ws.receive_json()
+        ask = house["asks"][0]["id"]
+        ok(mina.post(f"/api/asks/{ask}", json={"minutes": 30}))
+        assert kid.hear("plan")["days"][0]["allow"] == 90 * 60
+        code = ok(mina.post("/api/seats/7/codes", json={"minutes": 20}))["code"]
+        assert kid.do("code", code="abc") == {"error": "wrong_code"}
+        assert kid.do("code", code=code) == {"minutes": 20}
+        assert kid.do("order", items={house["snacks"][0]["id"]: 1}) == {} and kid.do("order", items={}) == {"error": "snack_gone"}
+        assert kid.do("say", text="Hello") == {} and kid.do("call") == {}
+        ok(mina.post("/api/seats/7/say", json={"text": "Dinner"}))
+        assert kid.hear("say")["text"] == "Dinner"
+        ok(mina.post("/api/seats/7/stop"))
+        assert kid.hear("plan")["stopped_until"] > 0
+    assert [e["kind"] for e in ok(mina.get("/api/seats/7/story", params={"day": "2027-01-13"}))["events"]] == ["joined", "ask", "given", "code", "order", "call", "stopped"]
+    assert len(ok(mina.get("/api/seats/7/history"))) == 28
 
 
-def test_many_seats_show_no_pin(pair):
-    with pair(1).websocket_connect("/ws/seat") as ws:
-        assert [ws.receive_json()["type"] for _ in range(3)] == ["venue", "sold_out", "seat"]
+def test_events_are_confirmed(mina, clock):
+    with pc(mina, seat(mina)) as kid:
+        kid.say("events", events=[{"n": 1, "at": clock(), "kind": "blocked", "id": "x", "name": "X", "why": "time"}, {"n": 2, "at": clock(), "kind": "on", "since": clock()}])
+        assert kid.hear("got")["n"] == 2
+        kid.say("events", events=[{"n": 3, "at": clock(), "kind": "hacked"}])
+        with pytest.raises(WebSocketDisconnect):
+            kid.hear("got")
 
 
-def test_seats_for_show_look_real_but_nothing_happens_there(alone, club, clock):
-    with TestClient(alone, **IPAD) as ipad:
-        ipad.post("/api/counter/sign-in", json={"password": counter_pin(club)})
-        with socket(ipad, "/ws/counter") as ws:
-            real, *show = sorted(next_of(ws, "floor")["seats"], key=lambda s: s["id"] != 4)
-            assert real["id"] == 4 and "for_show" not in real and all(s["for_show"] for s in show)
-        for path, body in [("guest", {"minutes": 60}), ("pause", None), ("say", {"body": "Hi"})]:
-            assert ipad.post(f"/api/counter/seats/1/{path}", json=body).json() == {"error": "for_show"}
-        assert ipad.post("/api/counter/seats/4/guest", json={"minutes": None}).status_code == 200
-        assert ipad.post("/api/counter/seats/4/move", json={"to": 1}).json() == {"error": "for_show"}
-        clock.forward(minutes=40 * 24 * 60)
-        assert ipad.get("/api/counter/members").status_code == 200, "nobody types the PIN every evening at home"
+def test_somebody_asks_which_programs_are_open(mina, noah):
+    code = seat(mina)
+    assert error(mina.get("/api/seats/7/programs")) == "pc_away"
+    with pc(mina, code) as kid, pc(noah, seat(noah)) as other:
+        answer = {}
+        asking = threading.Thread(target=lambda: answer.update(got=mina.get("/api/seats/7/programs")))
+        asking.start()
+        look = kid.hear("look")["id"]
+        other.say("programs", id=look, programs=[{"file": "fake.exe", "name": "", "game": False}])
+        assert other.do("read") == {}
+        kid.say("programs", id=look, programs=[{"file": "odd.exe", "name": "Odd", "game": False}])
+        asking.join(5)
+        assert ok(answer["got"]) == [{"file": "odd.exe", "name": "Odd", "game": False}]
 
 
-def test_the_floor_moves_on_by_itself(alone, club, clock):
-    club.tick()
-    club.floor_changed = False
-    club.tick()
-    assert not club.floor_changed
-    clock.forward(minutes=1)
-    club.tick()
-    assert club.floor_changed and not club.alerts
+def test_letting_a_pc_go(mina):
+    code = seat(mina)
+    with pc(mina, code) as kid:
+        kid.hear("plan")
+        ok(mina.post("/api/seats/7/let-go"))
+        kid.hear("let_go")
+        with pytest.raises(WebSocketDisconnect):
+            kid.hear("plan")
+    with mina.websocket_connect("/ws/pc") as ws:
+        ws.receive_json()
+        ws.send_text(json.dumps({"type": "hello", "key": kid.key, "version": "", "pc": ""}))
+        assert ws.receive_json()["type"] == "let_go", "also if it was away then"
+
+
+def test_an_adult_releases_a_pc_that_stands_in_front_of_them(mina):
+    with mina.websocket_connect("/ws/counter") as ws:
+        with pc(mina, seat(mina)) as kid:
+            kid.hear("plan")
+            key = kid.key
+            kid.say("bye", why="released")
+        while (words := ws.receive_json())["type"] != "alert":
+            pass
+        assert words["kind"] == "released"
+    with mina.websocket_connect("/ws/pc") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "hello", "key": key, "version": "1", "pc": "x"})
+        assert ws.receive_json()["error"] == "unknown_pc"
+
+
+def test_a_removed_family_has_to_leave(mina, noah):
+    with pc(noah, seat(noah)) as kid:
+        kid.hear("plan")
+        family = ok(mina.get("/api/families"))[1]["id"]
+        ok(mina.post(f"/api/families/{family}/remove"))
+        kid.hear("let_go")
+    assert error(noah.get("/api/me")) == "sign_in_first"
+
+
+# ---- a counter that runs on a PC --------------------------------------------------------
+
+
+def test_the_first_pc_at_home_brings_the_family(house):
+    with TestClient(create_app(house, "from a file", home=True, addresses=lambda: ["http://192.0.2.7:8787"])) as page:
+        claim = {"login": "Mina", "password": WORDS, "name": "Min", "zone": ZONE, "language": "ko", "version": "0.5.0", "pc": "DESKTOP-1"}
+        with page.websocket_connect("/ws/pc") as ws:
+            kid = Pc(ws)
+            kid.say("claim", secret="guessed", **claim)
+            assert kid.hear("refused")["error"] == "wrong_code"
+        with page.websocket_connect("/ws/pc") as ws:
+            kid = Pc(ws)
+            kid.say("claim", secret="from a file", **claim)
+            assert kid.hear("joined")["key"] and kid.hear("plan")["seat"] == 7
+            assert kid.hear("view")["snacks"][0]["name"] == "라면"
+        with page.websocket_connect("/ws/pc") as ws:
+            kid = Pc(ws)
+            kid.say("claim", secret="from a file", **{**claim, "login": "Eve"})
+            assert kid.hear("refused")["error"] == "claimed"
+        ok(page.post("/api/sign-in", json={"login": "Mina", "password": WORDS}))
+        with page.websocket_connect("/ws/counter") as ws:
+            assert ws.receive_json()["addresses"] == ["http://192.0.2.7:8787"]
+
+
+def test_the_page_itself(page, monkeypatch, tmp_path):
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<p>Hello</p>")
+    monkeypatch.setattr("pcbang.web.WEB", tmp_path)
+    assert page.get("/").text == "<p>Hello</p>" and page.get("/counter", follow_redirects=False).headers["location"] == "/"
+    assert page.get("/").headers["cache-control"] == "no-store"

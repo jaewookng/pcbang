@@ -1,151 +1,147 @@
-export type Words = { en: string; ko: string }
-export type Method = 'cash' | 'card'
+// What the counter and the guard say. Times are in seconds since 1970, unless a line says otherwise.
 
-export type Package = { minutes: number; price: number }
-export type Zone = { name: Words; seats: number[]; per_hour: number }
-export type Game = { id: string; name: Words; sign: [string, string]; shape: 'plain' | 'wide' | 'tall'; kind: 'game' | 'app' }
-export type Item = { id: string; name: Words; price: number }
-export type Category = { category: Words; items: Item[] }
-export type Fixture = 'counter' | 'kitchen' | 'door' | 'wc' | 'smoking'
-export type Cell = { x: number; y: number; w: number; seat?: number; fixture?: Fixture }
+/** How an adult treats a game: it uses up time, is always allowed, or never. */
+export type Treat = 'time' | 'free' | 'never'
+/** Why a game may not be open. */
+export type Why = 'elsewhere' | 'time' | 'hours' | 'stopped' | 'never' | 'no_plan'
 
-export type Venue = {
-  name: Words
-  language: 'en' | 'ko'
-  currency: string
-  hold: number
-  packages: Package[]
-  plan: Cell[]
-  columns: number
-  rows: number
-  zones: Zone[]
-  notices: Words[]
-  games: Game[]
-  menu: Category[]
-}
+export type Named = { id: string; name: string }
+export type Open = Named & { since: number; counts: boolean }
+/** From five in the morning to five in the next. Games may be open from `from` to `to`, for `allow` seconds altogether. */
+export type Today = { day: string; start: number; end: number; from: number; to: number; allow: number; used: number }
+/** For a day of the week, in minutes: how long, and between which times after midnight. */
+export type Hours = { minutes: number; from: number; to: number }
 
-export type Session = {
-  id: number
-  mode: 'prepaid' | 'postpaid'
-  state: 'active' | 'paused' | 'expired' | 'settling'
-  away: boolean
-  /** The clock stands still because the PC went silent. */
-  held: boolean
-  account: number
-  guest: boolean
+export type Snack = { id: number; name: string; gone: boolean }
+export type Order = { id: number; seat: number; state: 'new' | 'coming' | 'served' | 'cancelled'; items: { name: string; count: number }[]; note: string; at: number }
+/** `sender` is the adult, or empty for whoever sits at the seat. */
+export type Message = { id: number; at: number; sender: string; kind: 'text' | 'call'; body: string; seen: boolean }
+export type Ask = { id: number; seat: number; minutes: number; note: string; at: number }
+export type Code = { id: number; code: string; minutes: number; at: number }
+
+export type Seat = {
+  number: number
   name: string
-  ticket: string | null
-  started_at: number
-  clock_from: number | null
-  used: number
-  ends_at: number | null
-  left: number | null
-  hold_until: number | null
-  per_hour: number
-  charge: number
-  due: number
-}
-
-export type Order = {
-  id: number
-  kind: 'food' | 'time'
-  seat: number
-  state: 'new' | 'preparing' | 'served' | 'cancelled'
-  method: Method
-  tender: number | null
-  note: string
-  total: number
-  minutes: number
-  created_at: number
-  paid: boolean
-  name: string | null
-  lines: { item: string; name: Words; price: number; qty: number }[]
-}
-
-export type Message = { id: number; at: number; sender: 'seat' | 'counter'; kind: 'text' | 'call'; body: string }
-export type SeatView = { seat: number; session: Session | null; orders: Order[]; messages: Message[] }
-
-export type FloorSeat = {
-  id: number
-  online: boolean
-  session: Session | null
-  /** Sold for this seat and not in use. */
-  ticket: { code: string; account: number; left: number } | null
-  unread: Pick<Message, 'id' | 'at' | 'kind' | 'body'>[]
-  /** Not a PC but part of the scenery, with made-up customers. */
-  for_show?: true
-}
-export type Totals = { day: string; total: number; time: number; food: number; cash: number; card: number; free_minutes: number }
-/** Another PC that wants to be a seat, and which ones it can have, the best first. */
-export type Knock = { id: number; name: string; seats: number[] }
-export type FloorView = { seats: FloorSeat[]; orders: Order[]; today: Totals; knocks: Knock[] }
-
-export type Gone = 'closed' | 'asleep' | 'off'
-/** Why a game was closed: nobody had signed in, it was not opened in PC Bang, or the time was up. */
-export type Why = 'no_code' | 'elsewhere' | 'time'
-export type GameName = { id: string; name: string }
-
-/** What a PC tells about itself. */
-export type Watched = {
-  seat: number
-  name: string
-  /** It runs the server. */
-  host: boolean
-  online: boolean
-  gone: Gone | null
+  pc: string
   version: string
-  booted_at: number | null
-  heard_at: number | null
-  used_at: number | null
-  /** How busy mouse and keyboard were, 0 to 10, every two seconds. */
-  trace: number[]
-  games: (GameName & { since: number })[]
-  closing_at: number | null
-  playing_from: number | null
-  fed_at: number | null
-  cpu: number | null
-  memory: number | null
-  battery: number | null
-  plugged: boolean | null
-  delay: number | null
+  joined_at: number | null
+  seen_at: number | null
+  limits: boolean
+  /** From Monday on. */
+  week: Hours[]
+  stopped_until: number
+  late_until: number
+  today: Today
+  rules: Record<string, Treat>
+  own: { file: string; name: string }[]
+  found: Named[]
+  codes: Code[]
+  messages: Message[]
+  unread: number
+  release: string
 }
-/** Games only through PC Bang, and after how many minutes the counter rings. 0 is never. */
-export type Rules = { games: boolean; away: number; long: number; food: number }
-export type MonitorView = { pcs: Watched[]; rules: Rules; page: number }
 
-export type Span = { kind: 'on' | 'game' | 'still' | 'session'; game: string; name: string; from: number; to: number | null }
-export type Happening = { at: number } & (
-  | { kind: 'sat' | 'left' | 'call' | 'gone' }
-  | { kind: 'back'; since: number }
-  | { kind: 'bye'; why: Gone }
-  | { kind: 'order'; items: { name: Words; qty: number }[] }
-  | { kind: 'stopped' | 'stuck' | 'closed'; game: GameName; why: Why }
-  | { kind: 'away' | 'long' | 'food'; minutes: number }
-  | { kind: 'crash'; code: number; driver: string }
-)
+export type Adult = { id: number; login: string; owner: boolean }
+export type House = {
+  family: { name: string; zone: string; language: 'en' | 'ko' }
+  adults: Adult[]
+  snacks: Snack[]
+  day: string
+  start: number
+  end: number
+  seats: Seat[]
+  asks: Ask[]
+  orders: Order[]
+  /** Goes up whenever a story has something new. */
+  page: number
+  addresses: string[]
+}
+
+/** What goes on at a PC right now. A PC that has not said anything yet has none of the lower part. */
+export type Pc = {
+  online: boolean
+  gone: 'off' | 'asleep' | 'stopped' | 'released' | null
+  heard_at: number
+  trace: number[]
+  idle?: number | null
+  level?: number
+  games?: Open[]
+  used?: Record<string, number>
+  closing?: number | null
+  cpu?: number | null
+  memory?: number | null
+  battery?: number | null
+  plugged?: boolean | null
+  admin?: boolean
+  window?: boolean
+  locked?: boolean
+}
+
+export type Alert = {
+  kind: 'ask' | 'order' | 'call' | 'message' | 'blocked' | 'stuck' | 'gap' | 'crash' | 'guessing' | 'code' | 'released'
+  seat: number
+  name: string
+  minutes?: number
+  body?: string
+  game?: Named
+  why?: Why
+  code?: number
+}
+
+export type Span = Named & { kind: 'on' | 'game'; from: number; to: number }
 export type Crash = { at: number; code: number; driver: string }
-export type Story = { day: string; start: number; end: number; seats: { seat: number; spans: Span[]; events: Happening[]; crashes: Crash[] }[] }
-
-export type Alert = { seat: number } & (
-  | { kind: 'order' | 'time' | 'call' | 'message' | 'expired' | 'settling' | 'offline' }
-  | { kind: 'knock'; name: string }
-  | { kind: 'bye'; why: Gone }
-  | { kind: 'crash'; code: number }
-  | { kind: 'stopped' | 'stuck'; game: GameName; why: Why }
-  | { kind: 'away' | 'long' | 'food'; minutes: number }
+export type Happening = { at: number } & (
+  | { kind: 'joined' | 'guessing' | 'ask' | 'call' | 'released' }
+  | { kind: 'given'; minutes: number; by: string }
+  | { kind: 'stopped' | 'resumed' | 'declined'; by: string }
+  | { kind: 'limits'; on: boolean; by: string }
+  | { kind: 'code'; minutes: number }
+  | { kind: 'order'; items: Order['items'] }
+  | { kind: 'gap'; since: number }
+  | { kind: 'blocked' | 'closed' | 'stuck'; game: Named; why: Why }
 )
+export type Story = { day: string; start: number; end: number; used: number; spans: Span[]; events: Happening[]; crashes: Crash[] }
+export type Past = { day: string; used: number; allow: number | null }
 
-export type Member = { id: number; guest: boolean; login: string; name: string; left: number; seat: number | null; since: number }
-export type Sale = {
-  id: number
-  at: number
-  kind: 'time' | 'food' | 'postpaid'
-  method: Method | 'free'
-  amount: number
-  minutes: number
-  seat: number | null
-  voids: number | null
-  name: string | null
-  guest: boolean
-  voided: boolean
+export type Ping = { version: string; home: boolean; claimed: boolean; demo: boolean }
+export type Me = { id: number; login: string; owner: boolean; home: boolean }
+export type Family = { id: number; name: string; mine: boolean; since: number; adults: { id: number; login: string; seen_at: number }[]; seats: number; seen_at: number | null }
+
+/** All that the guard shows of itself in the window on its PC. */
+export type Face = {
+  now: number
+  version: string
+  pc: string
+  /** It belongs to nobody so far. */
+  mine: boolean
+  counter: { at: string; home: boolean } | null
+  online: boolean
+  trouble: string
+  watched: boolean
+  seat: number
+  name: string
+  family: string
+  language: 'en' | 'ko' | ''
+  limits: boolean
+  stopped_until: number
+  late_until: number
+  play: 'free' | 'yes' | 'no'
+  why: Why | null
+  /** Seconds, and whether they end because it gets late. */
+  left: number | null
+  hours: boolean
+  day: Today | null
+  next: Today | null
+  games: Open[]
+  /** Seconds until the open games end. */
+  closing: number | null
+  wall: (Named & { game: boolean; treat: Treat })[]
+  view: {
+    snacks?: Snack[]
+    ask?: { id: number; minutes: number; at: number; answer: number | null; answered_at: number | null } | null
+    orders?: Order[]
+    messages?: Message[]
+    addresses?: string[]
+  }
+  admin: boolean
 }

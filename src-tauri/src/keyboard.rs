@@ -8,6 +8,8 @@ pub type Window = (String, isize);
 pub struct Keyboard {
     /// The windows that have had it, the latest last.
     had: Vec<Window>,
+    /// The game that was opened here last, until it has had it.
+    opened: String,
 }
 
 impl Keyboard {
@@ -23,18 +25,23 @@ impl Keyboard {
         };
         self.had.retain(|had| had != next);
         self.had.push(next.clone());
+        if self.opened == next.0 {
+            self.opened.clear();
+        }
         strip.then_some(next.1)
     }
 
     /// Somebody opens this game, perhaps although it is open already.
     pub fn open(&mut self, game: &str) {
         self.had.retain(|(had, _)| had != game);
+        game.clone_into(&mut self.opened);
     }
 
     /// Where somebody goes who wants to go back to the game.
     pub fn back(&self, windows: &[Window]) -> Option<isize> {
+        let new = windows.iter().find(|window| window.0 == self.opened);
         let last = self.had.iter().rev().find(|had| windows.contains(had));
-        last.or(windows.first()).map(|window| window.1)
+        new.or(last).or(windows.first()).map(|window| window.1)
     }
 }
 
@@ -107,5 +114,12 @@ mod tests {
         keyboard.look(&games, STRIP, true);
         assert_eq!(keyboard.back(&games), Some(10));
         assert_eq!(keyboard.back(&windows(&[("fortnite", 11)])), Some(11), "the other one was closed");
+        keyboard.open("cs2");
+        assert_eq!(keyboard.back(&games), Some(10), "it is still loading");
+        let games = windows(&[("fortnite", 11), ("overwatch", 10), ("cs2", 12)]);
+        assert_eq!(keyboard.back(&games), Some(12), "somebody was quicker than whoever looks at the windows");
+        keyboard.look(&games, 12, false);
+        keyboard.look(&games, 11, false);
+        assert_eq!(keyboard.back(&games), Some(11));
     }
 }

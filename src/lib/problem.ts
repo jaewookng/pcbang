@@ -1,6 +1,6 @@
 import { Problem } from './api'
-import { money } from './format'
-import { has, pick, t } from './i18n.svelte'
+import { duration } from './format'
+import { has, t } from './i18n.svelte'
 
 /** What to tell the person in front of the screen. */
 export function explain(error: unknown): string {
@@ -8,8 +8,10 @@ export function explain(error: unknown): string {
     console.error(error)
     return t('bad_request')
   }
-  const { code, detail } = error
-  if (code === 'sold_out') return t('item_sold_out', { item: pick(detail.item) })
-  if (code === 'owes') return t('owes', { seat: detail.seat, due: money(detail.due) })
-  return has(code) ? t(code, detail) : t('bad_request')
+  return why(error.code, error.detail)
+}
+
+export function why(code: string, { wait, ...detail }: Record<string, any> = {}): string {
+  const words = { ...detail, wait: wait > 90 ? duration(Math.ceil(wait / 60)) : t('n_seconds', { n: wait ?? 60 }) }
+  return has(code) ? t(code, words) : t('bad_request')
 }

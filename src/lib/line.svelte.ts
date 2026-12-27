@@ -1,11 +1,4 @@
-import { demoSeat } from './api'
-
-/** The server's clock, one step per second. Everything that counts down reads this. Between messages
- *  it runs on a stopwatch and not on this PC's clock, which Windows may correct at any moment. */
-export const clock = $state({ now: Math.floor(Date.now() / 1000) })
-const stopwatch = () => performance.now() / 1000
-let offset = Date.now() / 1000 - stopwatch()
-setInterval(() => (clock.now = Math.floor(stopwatch() + offset)), 200)
+import { setClock } from './clock.svelte'
 
 /** The server sends something every 10 seconds. A line that is silent for longer is dead, even if
  *  the browser has not noticed: a pulled cable or a server PC that lost power says no goodbye. */
@@ -16,7 +9,7 @@ const PATIENCE = 10_000
 
 type Status = 'connecting' | 'open' | 'lost' | 'refused'
 
-/** While the line was down, the PC may have got a newer version of the app, and with it newer screens than this one. */
+/** While the line was down, the server may have got a newer version, and with it newer screens than this one. */
 async function renew() {
   const mine = document.querySelector('script[type=module]')!.getAttribute('src')!
   const page = await fetch(location.href)
@@ -25,7 +18,7 @@ async function renew() {
 
 /** A WebSocket that keeps itself open. The server sends whole snapshots, so after a drop the next
  *  message already is the full state and there is nothing to replay. */
-export class Line {
+export class Line<News> {
   status = $state<Status>('connecting')
   #socket?: WebSocket
   #retry?: ReturnType<typeof setTimeout>
@@ -34,7 +27,7 @@ export class Line {
 
   constructor(
     readonly path: string,
-    readonly hear: (type: string, data: any) => void,
+    readonly hear: (news: News) => void,
   ) {
     this.open()
     document.addEventListener('visibilitychange', () => document.hidden || this.#awake())
@@ -54,19 +47,17 @@ export class Line {
     this.#socket?.close()
     const url = new URL(this.path, location.href)
     url.protocol = url.protocol.replace('http', 'ws')
-    if (demoSeat) url.searchParams.set('as', demoSeat)
     const socket = (this.#socket = new WebSocket(url))
     this.#listen(PATIENCE)
     socket.onmessage = (event) => {
       if (socket !== this.#socket) return
       this.#listen(SILENCE)
-      const { type, now, data } = JSON.parse(event.data)
-      offset = now - stopwatch()
-      clock.now = Math.floor(now) // at once, or a clock that has just started shows a second too many
+      const news = JSON.parse(event.data)
+      setClock(news.now)
       if (this.status === 'lost') renew().catch(() => {})
       this.status = 'open'
       this.#tries = 0
-      this.hear(type, data)
+      this.hear(news)
     }
     socket.onclose = (event) => {
       if (socket !== this.#socket) return
