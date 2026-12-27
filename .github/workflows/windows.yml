@@ -55,11 +55,12 @@ jobs:
         run: |
           (cd src-tauri && cargo build -p pcbang-guard)
           echo PCBANG_DOMAIN=localhost > .env
+          printf 'services:\n  door:\n    ports: !override ["8443:443"]\n' > compose.override.yaml # GitHub's machines sometimes need 443 themselves
           docker compose up -d
           timeout 60 sh -c 'until docker compose exec -T door cat /data/caddy/pki/authorities/local/root.crt > proxy.crt; do sleep 1; done'
           export SSL_CERT_FILE=$PWD/proxy.crt NODE_EXTRA_CA_CERTS=$PWD/proxy.crt
-          curl -sSf --retry 20 --retry-delay 1 --retry-all-errors --cacert proxy.crt https://localhost/api/ping
-          node e2e/host.mjs https://localhost "$(docker compose logs counter | grep -o 'code: .*' | cut -c7-)"
+          curl -sSf --retry 20 --retry-delay 1 --retry-all-errors --cacert proxy.crt https://localhost:8443/api/ping
+          node e2e/host.mjs https://localhost:8443 "$(docker compose logs counter | grep -o 'code: .*' | cut -c7-)"
 
   build:
     runs-on: windows-latest
